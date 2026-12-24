@@ -34,7 +34,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .work/rugen-server
-          key: rugen-server-${{ hashFiles('scripts/versions.env', 'scripts/build-native.sh') }}
+          key: rugen-server-${{ hashFiles('scripts/versions.env', 'scripts/build-native.sh', 'patches/*') }}
       # same debug key on every run, so a new APK installs over the old one
       - uses: actions/cache@v4
         with:

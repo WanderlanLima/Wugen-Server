@@ -12,7 +12,7 @@
     <string name="copy">Copiar</string>
     <string name="share">Compartilhar</string>
     <string name="copied">Copiado</string>
-    <string name="share_text">Entre no meu servidor de Wugen. No jogo, abra ONLINE, toque em + NOVO SERVIDOR e cole este endereço:\n%1$s</string>
+    <string name="share_text">Entre no meu servidor de Wugen. Toque no link para jogar:\n%1$s</string>
     <string name="address_note">O endereço muda cada vez que o servidor é iniciado.</string>
     <string name="counts">Jogadores online: %1$d  ·  Salas: %2$d  ·  Partidas: %3$d</string>
     <string name="status_stopped">Parado</string>

@@ -22,7 +22,10 @@ page=-Wl,-z,max-page-size=16384
 if [ ! -d "$work/rugen-server" ]; then
   git clone https://github.com/rugen-dev/rugen-server "$work/rugen-server"
 fi
-git -C "$work/rugen-server" checkout -q "$RUGEN_SERVER_REV"
+# back to the pinned source first: a cached copy already carries the patches
+git -C "$work/rugen-server" checkout -qf "$RUGEN_SERVER_REV"
+git -C "$work/rugen-server" clean -fdq src
+git -C "$work/rugen-server" apply "$root"/patches/*.patch
 (
   cd "$work/rugen-server"
   export CC_aarch64_linux_android=$cc CXX_aarch64_linux_android=$cc++

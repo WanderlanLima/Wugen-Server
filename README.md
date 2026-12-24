@@ -5,6 +5,10 @@ em um celular Android e cria um endereço público com o Quick Tunnel da
 Cloudflare. No Wugen (ou no rugen do PC), abra ONLINE, toque em
 **+ NOVO SERVIDOR** e cole o endereço.
 
+Aberto no navegador, o mesmo endereço mostra uma página de convite com um botão
+que abre `rugen://server/<host>` no Wugen. Com `?sala=CÓDIGO`, o link leva o
+código da sala.
+
 ## Baixar o APK
 
 [Wugen-Server.apk](https://github.com/WanderlanLima/Wugen-Server/releases/download/apk/Wugen-Server.apk),
@@ -22,6 +26,7 @@ gradle assembleDebug
 ```
 
 As versões do servidor e do `cloudflared` ficam em `scripts/versions.env`.
+A página de convite é a única mudança no servidor: `patches/0001-invite-page.patch`.
 
 ## Limites
 
