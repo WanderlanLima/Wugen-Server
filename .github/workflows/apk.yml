@@ -48,7 +48,7 @@ jobs:
       - run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: rugen-host-apk
+          name: wugen-server-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       # one rolling release: a direct link to the APK, no ZIP
@@ -57,9 +57,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk rugen-host.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Wugen-Server.apk
           gh release view apk >/dev/null 2>&1 ||
             gh release create apk --prerelease --target "$GITHUB_SHA" \
-              --title "Rugen Host (protótipo)" \
+              --title "Wugen Server (protótipo)" \
               --notes "APK da compilação mais recente da main. Android 10+, ARM64."
-          gh release upload apk rugen-host.apk --clobber
+          gh release upload apk Wugen-Server.apk --clobber

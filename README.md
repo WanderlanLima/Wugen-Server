@@ -1,4 +1,4 @@
-# Rugen Host para Android
+# Wugen Server para Android
 
 Protótipo que roda o [rugen-server](https://github.com/rugen-dev/rugen-server)
 em um celular Android e cria um endereço público com o Quick Tunnel da
@@ -6,7 +6,7 @@ Cloudflare. Quem joga usa o rugen no PC e digita o endereço na tela ONLINE.
 
 ## Baixar o APK
 
-[rugen-host.apk](https://github.com/WanderlanLima/Wugen-Server/releases/download/apk/rugen-host.apk),
+[Wugen-Server.apk](https://github.com/WanderlanLima/Wugen-Server/releases/download/apk/Wugen-Server.apk),
 sempre da compilação mais recente da `main`.
 Requer Android 10 ou mais novo, em aparelho ARM64.
 

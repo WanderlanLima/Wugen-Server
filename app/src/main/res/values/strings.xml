@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Rugen Host</string>
+    <string name="app_name">Wugen Server</string>
     <string name="intro">Crie um servidor de rugen neste celular e convide amigos de qualquer lugar.</string>
     <string name="label_name">Nome do servidor</string>
     <string name="label_motd">Mensagem de boas-vindas</string>
