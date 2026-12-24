@@ -1,0 +1,35 @@
+# Rugen Host para Android
+
+Protótipo que roda o [rugen-server](https://github.com/rugen-dev/rugen-server)
+em um celular Android e cria um endereço público com o Quick Tunnel da
+Cloudflare. Quem joga usa o rugen no PC e digita o endereço na tela ONLINE.
+
+## Baixar o APK
+
+Em **Actions → APK**, abra a última execução concluída e baixe
+`rugen-host-apk` em *Artifacts*. O download é um ZIP com o `app-debug.apk`.
+Requer Android 10 ou mais novo, em aparelho ARM64.
+
+## Compilar
+
+Precisa de Linux x86_64, JDK 17, Gradle 8.10.2, Android SDK 35, NDK, Go e Rust.
+
+```sh
+rustup target add aarch64-linux-android
+ANDROID_NDK_HOME=/caminho/do/ndk scripts/build-native.sh
+gradle assembleDebug
+```
+
+As versões do servidor e do `cloudflared` ficam em `scripts/versions.env`.
+
+## Limites
+
+- O endereço muda a cada início. O Quick Tunnel é destinado a testes e não tem
+  garantia de disponibilidade.
+- As partidas usam WebSocket, porque o túnel não transporta UDP.
+- O servidor só escuta em `127.0.0.1`: ninguém entra pela rede local.
+- Desinstalar o app apaga as contas e o ranking do servidor.
+
+## Licenças de terceiros
+
+O APK inclui o rugen-server (MIT ou Apache-2.0) e o cloudflared (Apache-2.0).

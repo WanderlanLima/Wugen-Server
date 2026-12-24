@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+build/
+.work/
+local.properties
+app/src/main/jniLibs/

@@ -1,0 +1,53 @@
+name: APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned versions
+        run: grep -v '^#' scripts/versions.env >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Fetch cloudflared
+        run: git clone --depth 1 --branch "$CLOUDFLARED_TAG" https://github.com/cloudflare/cloudflared .work/cloudflared
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .work/cloudflared/go.mod
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .work/rugen-server
+          key: rugen-server-${{ hashFiles('scripts/versions.env', 'scripts/build-native.sh') }}
+      # same debug key on every run, so a new APK installs over the old one
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+      - name: Build rugen-server and cloudflared
+        run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-native.sh
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rugen-host-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rugen Host</string>
+    <string name="intro">Crie um servidor de rugen neste celular e convide amigos de qualquer lugar.</string>
+    <string name="label_name">Nome do servidor</string>
+    <string name="label_motd">Mensagem de boas-vindas</string>
+    <string name="default_name">Meu servidor rugen</string>
+    <string name="start">Iniciar servidor</string>
+    <string name="stop">Parar servidor</string>
+    <string name="stopping">Parando…</string>
+    <string name="address">Endereço para os jogadores</string>
+    <string name="copy">Copiar</string>
+    <string name="share">Compartilhar</string>
+    <string name="copied">Copiado</string>
+    <string name="share_text">Entre no meu servidor de rugen. No jogo, abra ONLINE e digite este endereço:\n%1$s</string>
+    <string name="address_note">O endereço muda cada vez que o servidor é iniciado.</string>
+    <string name="counts">Jogadores online: %1$d  ·  Salas: %2$d  ·  Partidas: %3$d</string>
+    <string name="status_stopped">Parado</string>
+    <string name="status_starting">Iniciando o servidor…</string>
+    <string name="status_connecting">Criando o endereço público…</string>
+    <string name="status_online">No ar</string>
+    <string name="status_reconnecting">Sem conexão com o túnel. Reconectando…</string>
+    <string name="status_failed">Falhou: %1$s</string>
+    <string name="battery">Evitar que o Android feche o servidor</string>
+    <string name="copy_log">Copiar registro técnico</string>
+    <string name="channel">Servidor em execução</string>
+</resources>
