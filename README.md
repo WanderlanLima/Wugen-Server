@@ -38,7 +38,9 @@ A página de convite é a única mudança no servidor: `patches/0001-invite-page
   garantia de disponibilidade.
 - As partidas usam WebSocket, porque o túnel não transporta UDP.
 - O servidor só escuta em `127.0.0.1`: ninguém entra pela rede local.
-- Desinstalar o app apaga as contas e o ranking do servidor.
+- Desinstalar o app apaga as contas e o ranking do servidor. Antes, use
+  **Fazer backup**; **Restaurar backup** traz tudo de volta, também em outro
+  celular. O arquivo contém a chave que identifica o servidor: não o divulgue.
 
 ## Licenças de terceiros
 

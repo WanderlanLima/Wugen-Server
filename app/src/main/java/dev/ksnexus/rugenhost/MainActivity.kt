@@ -16,6 +16,10 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var name: EditText
@@ -40,6 +44,12 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.share).setOnClickListener { HostState.status.url?.let(::share) }
         findViewById<Button>(R.id.copy_log).setOnClickListener { copy(HostState.logText()) }
         findViewById<Button>(R.id.battery).setOnClickListener { openBatterySettings() }
+        findViewById<Button>(R.id.backup).setOnClickListener { chooseBackupFile() }
+        findViewById<Button>(R.id.restore).setOnClickListener { chooseRestoreFile() }
+        findViewById<Button>(R.id.delete).setOnClickListener { askDelete() }
+        if (savedInstanceState == null && !DataTasks.busy && isIdle(HostState.status)) {
+            DataTasks.data(this).recover()
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         }
@@ -48,10 +58,12 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         HostState.observe(onStatus)
+        DataTasks.observe(::showData)
     }
 
     override fun onStop() {
         HostState.unobserve(onStatus)
+        DataTasks.observe(null)
         super.onStop()
     }
 
@@ -60,10 +72,15 @@ class MainActivity : Activity() {
             HostService.stop(this)
             return
         }
+        if (DataTasks.busy) return
         val serverName = name.text.toString().trim().ifEmpty { getString(R.string.default_name) }
         val message = motd.text.toString().trim()
-        getPreferences(MODE_PRIVATE).edit().putString("name", serverName).putString("motd", message).apply()
+        saveNames(serverName, message)
         HostService.start(this, serverName, message)
+    }
+
+    private fun saveNames(serverName: String, message: String) {
+        getPreferences(MODE_PRIVATE).edit().putString("name", serverName).putString("motd", message).apply()
     }
 
     private fun isIdle(status: HostStatus) = status.phase == Phase.STOPPED || status.phase == Phase.FAILED
@@ -72,13 +89,125 @@ class MainActivity : Activity() {
         val idle = isIdle(status)
         name.isEnabled = idle
         motd.isEnabled = idle
-        toggle.isEnabled = status.phase != Phase.STOPPING
         toggle.setText(if (idle) R.string.start else R.string.stop)
         findViewById<TextView>(R.id.status).text = statusText(this, status)
         findViewById<View>(R.id.online).visibility = if (status.url == null) View.GONE else View.VISIBLE
         findViewById<TextView>(R.id.url).text = status.url.orEmpty()
         findViewById<TextView>(R.id.counts).text =
             getString(R.string.counts, status.counts.online, status.counts.rooms, status.counts.matches)
+        showButtons()
+    }
+
+    /** A backup may run beside the server; the other two replace files it has open. */
+    private fun showButtons() {
+        val busy = DataTasks.busy
+        val idle = isIdle(HostState.status)
+        val data = DataTasks.data(this).exists
+        toggle.isEnabled = HostState.status.phase != Phase.STOPPING && !(busy && idle)
+        findViewById<View>(R.id.backup).isEnabled = !busy && data
+        findViewById<View>(R.id.restore).isEnabled = !busy && idle
+        findViewById<View>(R.id.delete).isEnabled = !busy && idle && data
+        findViewById<View>(R.id.data_busy).visibility = if (busy) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.data_stop).visibility = if (idle) View.GONE else View.VISIBLE
+    }
+
+    private fun showData() {
+        showButtons()
+        when (val result = DataTasks.takeResult()) {
+            null -> {}
+            is DataResult.BackedUp -> tell(R.string.backup_done, getString(R.string.backup_done_body))
+            is DataResult.Staged -> askRestore(result.info)
+            is DataResult.Restored -> {
+                name.setText(result.info.name)
+                motd.setText(result.info.motd)
+                saveNames(result.info.name, result.info.motd)
+                tell(R.string.restore_done, getString(R.string.restore_done_body))
+            }
+            DataResult.Deleted -> tell(R.string.delete_done, getString(R.string.delete_done_body))
+            is DataResult.Failed -> tell(R.string.data_failed, getString(problemText(result.kind)))
+        }
+    }
+
+    private fun problemText(kind: ServerData.Kind?) = when (kind) {
+        ServerData.Kind.EMPTY -> R.string.problem_empty
+        ServerData.Kind.NOT_A_BACKUP -> R.string.problem_not_a_backup
+        ServerData.Kind.DAMAGED -> R.string.problem_damaged
+        ServerData.Kind.NEWER -> R.string.problem_newer
+        ServerData.Kind.NO_SPACE -> R.string.problem_no_space
+        ServerData.Kind.SERVER, null -> R.string.problem_other
+    }
+
+    private fun tell(title: Int, body: String) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton(R.string.ok, null).show()
+    }
+
+    private fun chooseBackupFile() {
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val pick = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/zip")
+            .putExtra(Intent.EXTRA_TITLE, "wugen-server-$day.zip")
+        openPicker(pick, PICK_BACKUP)
+    }
+
+    private fun chooseRestoreFile() {
+        // any type: some file managers do not know a downloaded ZIP is one
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        openPicker(pick, PICK_RESTORE)
+    }
+
+    private fun openPicker(pick: Intent, request: Int) {
+        try {
+            startActivityForResult(pick, request)
+        } catch (_: ActivityNotFoundException) {
+            tell(R.string.data_failed, getString(R.string.problem_no_picker))
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val file = data?.data
+        if (resultCode != RESULT_OK || file == null) return
+        when (requestCode) {
+            PICK_BACKUP -> DataTasks.backup(
+                this, file,
+                BackupInfo(name.text.toString().trim(), motd.text.toString().trim(), System.currentTimeMillis()),
+            )
+            PICK_RESTORE -> DataTasks.stage(this, file)
+        }
+    }
+
+    private fun askRestore(info: BackupInfo) {
+        val made = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(info.createdMillis))
+        val body = if (DataTasks.data(this).exists) R.string.restore_ask_replace else R.string.restore_ask
+        AlertDialog.Builder(this)
+            .setTitle(R.string.restore_title)
+            .setMessage(getString(body, info.name, made))
+            .setPositiveButton(R.string.restore_go) { _, _ ->
+                if (isIdle(HostState.status)) DataTasks.install(this, info)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** Nothing brings the accounts back, so a stray tap is not enough. */
+    private fun askDelete() {
+        val word = getString(R.string.delete_word)
+        val typed = EditText(this).apply { hint = word }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.delete_title)
+            .setMessage(getString(R.string.delete_ask, word))
+            .setView(typed)
+            .setPositiveButton(R.string.delete_go) { _, _ ->
+                if (!typed.text.toString().trim().equals(word, ignoreCase = true)) {
+                    Toast.makeText(this, R.string.delete_not_typed, Toast.LENGTH_LONG).show()
+                } else if (isIdle(HostState.status)) {
+                    DataTasks.delete(this)
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun copy(text: String) {
@@ -125,6 +254,8 @@ class MainActivity : Activity() {
     }
 
     private companion object {
+        const val PICK_BACKUP = 1
+        const val PICK_RESTORE = 2
         const val GAME_PACKAGE = "io.github.wanderlanlima.wugen"
         const val GAME_APK =
             "https://github.com/WanderlanLima/Wugen-engine/releases/download/android-latest/wugen-android.apk"

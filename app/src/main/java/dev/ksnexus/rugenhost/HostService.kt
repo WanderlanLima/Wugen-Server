@@ -42,7 +42,8 @@ class HostService : Service() {
     }
 
     private fun startSession(intent: Intent?) {
-        val data = File(filesDir, "rugen").apply { mkdirs() }
+        DataTasks.data(this).recover()
+        val data = DataTasks.dataDir(this).apply { mkdirs() }
         val libraries = applicationInfo.nativeLibraryDir
         HostState.publish(HostStatus(Phase.STARTING))
         session = HostSession(
