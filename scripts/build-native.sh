@@ -47,7 +47,11 @@ fi
 )
 
 for f in "$out"/*.so; do
-  "$bin/llvm-readelf" -h "$f" | grep -q AArch64 || { echo "$f is not ARM64" >&2; exit 1; }
-  "$bin/llvm-readelf" -h "$f" | grep -q 'DYN' || { echo "$f is not position independent" >&2; exit 1; }
+  # read it whole first: `grep -q` closing a pipe early fails under pipefail
+  info=$("$bin/llvm-readelf" -hld "$f")
+  grep -q AArch64 <<<"$info" || { echo "$f is not ARM64" >&2; exit 1; }
+  grep -q 'Type:.*DYN' <<<"$info" || { echo "$f is not position independent" >&2; exit 1; }
+  echo "$f"
+  grep -E 'LOAD|NEEDED|interpreter' <<<"$info"
 done
 ls -l "$out"

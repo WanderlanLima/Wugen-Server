@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Read pinned versions
         run: grep -v '^#' scripts/versions.env >> "$GITHUB_ENV"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
