@@ -9,6 +9,10 @@ Aberto no navegador, o mesmo endereço mostra uma página de convite com um bot�
 que abre `rugen://server/<host>` no Wugen. Com `?sala=CÓDIGO`, o link leva o
 código da sala.
 
+Com o servidor no ar, **Abrir no Wugen** entra nele neste celular e **Convidar**
+envia o link aos amigos. No jogo, **CRIAR MEU SERVIDOR** (tela ONLINE) abre este
+app por `wugenserver://open`.
+
 ## Baixar o APK
 
 [Wugen-Server.apk](https://github.com/WanderlanLima/Wugen-Server/releases/download/apk/Wugen-Server.apk),

@@ -9,8 +9,13 @@
     <string name="stop">Parar servidor</string>
     <string name="stopping">Parando…</string>
     <string name="address">Endereço para os jogadores</string>
-    <string name="copy">Copiar</string>
-    <string name="share">Compartilhar</string>
+    <string name="play">Abrir no Wugen</string>
+    <string name="no_game">Instale o Wugen</string>
+    <string name="no_game_body">O Wugen não está instalado neste celular, ou é uma versão antiga que não abre convites.</string>
+    <string name="download">Baixar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="copy">Copiar endereço</string>
+    <string name="share">Convidar</string>
     <string name="copied">Copiado</string>
     <string name="share_text">Entre no meu servidor de Wugen. Toque no link para jogar:\n%1$s</string>
     <string name="address_note">O endereço muda cada vez que o servidor é iniciado.</string>

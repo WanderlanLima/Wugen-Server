@@ -2,10 +2,12 @@ package dev.ksnexus.rugenhost
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -33,6 +35,7 @@ class MainActivity : Activity() {
             motd.setText(saved.getString("motd", ""))
         }
         toggle.setOnClickListener { toggleServer() }
+        findViewById<Button>(R.id.play).setOnClickListener { HostState.status.url?.let(::play) }
         findViewById<Button>(R.id.copy).setOnClickListener { HostState.status.url?.let(::copy) }
         findViewById<Button>(R.id.share).setOnClickListener { HostState.status.url?.let(::share) }
         findViewById<Button>(R.id.copy_log).setOnClickListener { copy(HostState.logText()) }
@@ -83,6 +86,29 @@ class MainActivity : Activity() {
         Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
     }
 
+    /** This server in Wugen, which adds it to its list; without the game, where to get it. */
+    private fun play(url: String) {
+        val link = Uri.parse("rugen://server/${Uri.parse(url).host}")
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, link).setPackage(GAME_PACKAGE))
+        } catch (_: ActivityNotFoundException) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.no_game)
+                .setMessage(R.string.no_game_body)
+                .setPositiveButton(R.string.download) { _, _ -> browse(GAME_APK) }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private fun browse(address: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
+        } catch (_: ActivityNotFoundException) {
+            copy(address) // no browser: the link can still be pasted somewhere
+        }
+    }
+
     private fun share(url: String) {
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
@@ -96,5 +122,11 @@ class MainActivity : Activity() {
         } catch (_: ActivityNotFoundException) {
             startActivity(Intent(Settings.ACTION_SETTINGS))
         }
+    }
+
+    private companion object {
+        const val GAME_PACKAGE = "io.github.wanderlanlima.wugen"
+        const val GAME_APK =
+            "https://github.com/WanderlanLima/Wugen-engine/releases/download/android-latest/wugen-android.apk"
     }
 }
