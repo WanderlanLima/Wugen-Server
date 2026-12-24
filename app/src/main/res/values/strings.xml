@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Wugen Server</string>
-    <string name="intro">Crie um servidor de rugen neste celular e convide amigos de qualquer lugar.</string>
+    <string name="intro">Crie um servidor de Wugen neste celular e convide amigos de qualquer lugar.</string>
     <string name="label_name">Nome do servidor</string>
     <string name="label_motd">Mensagem de boas-vindas</string>
-    <string name="default_name">Meu servidor rugen</string>
+    <string name="default_name">Meu servidor Wugen</string>
     <string name="start">Iniciar servidor</string>
     <string name="stop">Parar servidor</string>
     <string name="stopping">Parando…</string>
@@ -12,7 +12,7 @@
     <string name="copy">Copiar</string>
     <string name="share">Compartilhar</string>
     <string name="copied">Copiado</string>
-    <string name="share_text">Entre no meu servidor de rugen. No jogo, abra ONLINE e digite este endereço:\n%1$s</string>
+    <string name="share_text">Entre no meu servidor de Wugen. No jogo, abra ONLINE, toque em + NOVO SERVIDOR e cole este endereço:\n%1$s</string>
     <string name="address_note">O endereço muda cada vez que o servidor é iniciado.</string>
     <string name="counts">Jogadores online: %1$d  ·  Salas: %2$d  ·  Partidas: %3$d</string>
     <string name="status_stopped">Parado</string>
