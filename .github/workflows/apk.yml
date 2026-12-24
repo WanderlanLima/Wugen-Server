@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # publishes the release
 
 jobs:
   build:
@@ -51,3 +51,15 @@ jobs:
           name: rugen-host-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      # one rolling release: a direct link to the APK, no ZIP
+      - name: Publish the APK
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk rugen-host.apk
+          gh release view apk >/dev/null 2>&1 ||
+            gh release create apk --prerelease --target "$GITHUB_SHA" \
+              --title "Rugen Host (protótipo)" \
+              --notes "APK da compilação mais recente da main. Android 10+, ARM64."
+          gh release upload apk rugen-host.apk --clobber

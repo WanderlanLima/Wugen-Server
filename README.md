@@ -6,8 +6,8 @@ Cloudflare. Quem joga usa o rugen no PC e digita o endereço na tela ONLINE.
 
 ## Baixar o APK
 
-Em **Actions → APK**, abra a última execução concluída e baixe
-`rugen-host-apk` em *Artifacts*. O download é um ZIP com o `app-debug.apk`.
+[rugen-host.apk](https://github.com/WanderlanLima/Wugen-Server/releases/download/apk/rugen-host.apk),
+sempre da compilação mais recente da `main`.
 Requer Android 10 ou mais novo, em aparelho ARM64.
 
 ## Compilar
