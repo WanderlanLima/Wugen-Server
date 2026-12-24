@@ -30,7 +30,9 @@ gradle assembleDebug
 ```
 
 As versões do servidor e do `cloudflared` ficam em `scripts/versions.env`.
-A página de convite é a única mudança no servidor: `patches/0001-invite-page.patch`.
+As mudanças no servidor ficam em `patches/`: a página de convite (`0001`) e o
+aviso de quem pediu revanche (`0002`: `GET /room/{código}` leva `rematch`, a
+lista de contas que pediram).
 
 ## Limites
 

@@ -1,0 +1,54 @@
+diff --git a/src/api.rs b/src/api.rs
+index 67187f9..cc2456f 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -1575,7 +1575,18 @@ impl Api {
+         if r.member(me.id).is_none() {
+             return Err(err(401, "not in this room"));
+         }
+-        ok(&self.room_view(s, &code, r, me.id))
++        let mut view = serde_json::to_value(self.room_view(s, &code, r, me.id))
++            .map_err(|e| err(500, &e.to_string()))?;
++        // the players who asked for a rematch: the other one is waiting for it
++        if r.tournament.is_none() {
++            view["rematch"] = r
++                .members
++                .iter()
++                .filter(|m| m.role < 2 && m.ready)
++                .map(|m| m.account)
++                .collect();
++        }
++        ok(&view)
+     }
+ 
+     fn leave_room(&self, req: &Request, v: &Value, code: &str) -> Res {
+@@ -4465,11 +4476,20 @@ pub(crate) mod tests {
+             401
+         );
+         // rematch: both players → a new matchup (files already on the server)
+-        json_of(api.handle(req(
++        let asked = |key: &str| {
++            let v =
++                json_of(api.handle(req("GET", &format!("/room/{code}?key={key}"), Value::Null)));
++            v["rematch"].clone()
++        };
++        assert_eq!(asked(&kb), json!([]));
++        let first = json_of(api.handle(req(
+             "POST",
+             &format!("/room/{code}/rematch"),
+             json!({"key": ka}),
+         )));
++        // the other player hears about it
++        let a_id = &first["members"][0]["profile"]["id"];
++        assert_eq!(asked(&kb), json!([a_id]));
+         let again = json_of(api.handle(req(
+             "POST",
+             &format!("/room/{code}/rematch"),
+@@ -4478,6 +4498,7 @@ pub(crate) mod tests {
+         let id2 = again["matchup"]["id"].as_u64().unwrap();
+         assert_ne!(id2, id);
+         assert_eq!(again["ready"], false);
++        assert_eq!(asked(&kb), json!([]), "answered");
+         pick(&api, id2, &ka, &kit.a.0, Some(&kit.stage.0));
+         let v = pick(&api, id2, &kb, &kit.b.0, None);
+         assert!(
