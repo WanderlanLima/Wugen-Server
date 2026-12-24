@@ -30,9 +30,13 @@ gradle assembleDebug
 ```
 
 As versões do servidor e do `cloudflared` ficam em `scripts/versions.env`.
-As mudanças no servidor ficam em `patches/`: a página de convite (`0001`) e o
-aviso de quem pediu revanche (`0002`: `GET /room/{código}` leva `rematch`, a
-lista de contas que pediram).
+As mudanças no servidor ficam em `patches/`:
+
+- `0001`: a página de convite.
+- `0002`: aviso de quem pediu revanche (`GET /room/{código}` leva `rematch`, a
+  lista de contas que pediram).
+- `0003`: opções da sala depois de criada (`POST /room/{código}/options`, só
+  para o host; `GET /room/{código}` leva `can_edit`). Valem para a próxima luta.
 
 ## Limites
 

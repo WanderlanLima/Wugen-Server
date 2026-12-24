@@ -1,0 +1,200 @@
+diff --git a/src/api.rs b/src/api.rs
+index cc2456f..0df08a7 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -18,6 +18,8 @@
+ //! POST /room/{code}/leave       {key}
+ //! POST /room/{code}/kick        {key, id}       host only
+ //! POST /room/{code}/rematch     {key}           both players → new match
++//! POST /room/{code}/options     {key, name, public, rules, max_spectators, password}
++//!                                               host: options of the next match
+ //! POST /room/{code}/start       {key}           host of a tournament room: draw the
+ //!                               bracket (≥ 2 entrants, seeded by rating); the server
+ //!                               then calls each match (room.tournament)
+@@ -967,6 +969,7 @@ impl Api {
+             ("POST", ["room", code, "leave"]) => self.leave_room(&req, &v, code),
+             ("POST", ["room", code, "kick"]) => self.kick(&req, &v, code),
+             ("POST", ["room", code, "rematch"]) => self.rematch(&req, &v, code),
++            ("POST", ["room", code, "options"]) => self.room_options(&req, &v, code),
+             ("POST", ["room", code, "start"]) => self.start_tournament(&req, &v, code),
+             ("POST", ["queue"]) => self.enter_queue(&req, &v),
+             ("GET", ["queue"]) => self.poll_queue(&req, &v),
+@@ -1585,6 +1588,7 @@ impl Api {
+                 .filter(|m| m.role < 2 && m.ready)
+                 .map(|m| m.account)
+                 .collect();
++            view["can_edit"] = r.player(0).is_some_and(|h| h.account == me.id).into();
+         }
+         ok(&view)
+     }
+@@ -1666,6 +1670,74 @@ impl Api {
+         ok(&self.room_view(s, &code, r, me.id))
+     }
+ 
++    /// The host changes the room it made. Fields left out stay as they are
++    /// (`password: ""` removes it). A match keeps the rules it started with.
++    fn room_options(&self, req: &Request, v: &Value, code: &str) -> Res {
++        let s = &self.store;
++        let me = self.auth(s, req, v)?;
++        let code = code.trim().to_ascii_uppercase();
++        let password = match v.get("password").and_then(Value::as_str) {
++            Some("") => Some(None),
++            Some(p) if p.len() <= 64 => Some(Some(
++                password::hash(p).ok_or_else(|| err(500, "hash failed"))?,
++            )),
++            Some(_) => return Err(err(400, "password too long")),
++            None => None,
++        };
++        let mut rooms = lock(&self.rooms);
++        let r = rooms
++            .get_mut(&code)
++            .ok_or_else(|| err(404, "no such room"))?;
++        if r.player(0).is_none_or(|h| h.account != me.id) {
++            return Err(err(403, "only the host changes the room"));
++        }
++        if r.tournament.is_some() {
++            return Err(err(409, "a bracket keeps its options"));
++        }
++        let picking = r.matchup.is_some_and(|id| {
++            lock(&self.matchups)
++                .get(&id)
++                .is_some_and(|m| !matches!(m.phase(), "started" | "failed"))
++        });
++        if picking {
++            return Err(err(409, "a match is about to start"));
++        }
++        if let Some(n) = str_field(v, "name", 64).map(|n| clean_name(&n))
++            && !n.is_empty()
++        {
++            r.name = n;
++        }
++        if let Some(public) = v.get("public").and_then(Value::as_bool) {
++            r.public = public;
++        }
++        if let Some(password) = password {
++            r.password = password;
++        }
++        if let Some(n) = v.get("max_spectators").and_then(Value::as_u64) {
++            // nobody watching loses the seat
++            r.max_spectators = (n.min(MAX_SPECTATORS as u64) as u8).max(r.spectators());
++        }
++        if v.get("rules").is_some() {
++            let rules = Rules {
++                stage: r.rules.stage.clone(),
++                ..clean_rules(v.get("rules"))
++            };
++            if rules != r.rules {
++                r.rules = rules;
++                // a rematch was asked for under the old rules
++                for m in r.members.iter_mut().filter(|m| m.role < 2) {
++                    m.ready = false;
++                }
++            }
++        }
++        if let Some(m) = r.members.iter_mut().find(|m| m.account == me.id) {
++            m.last_seen = Instant::now();
++        }
++        log::info!("room {code}: options changed");
++        self.broadcast(s, &code, r);
++        ok(&self.room_view(s, &code, r, me.id))
++    }
++
+     fn rematch(&self, req: &Request, v: &Value, code: &str) -> Res {
+         let s = &self.store;
+         let me = self.auth(s, req, v)?;
+@@ -6028,6 +6100,95 @@ pub(crate) mod tests {
+         assert_eq!(api.relay.session_count(), 0, "room closed");
+     }
+ 
++    #[test]
++    fn the_host_changes_the_room_between_matches() {
++        let kit = Kit::new();
++        let api = api();
++        let (aid, ka) = register(&api);
++        let (_, kb) = register(&api);
++        let made = json_of(api.handle(req(
++            "POST",
++            "/room",
++            json!({"key": ka, "name": "ONE", "stage": "dojo"}),
++        )));
++        let code = made["code"].as_str().unwrap().to_string();
++        let set = |key: &str, mut body: Value| {
++            body["key"] = json!(key);
++            api.handle(req("POST", &format!("/room/{code}/options"), body))
++        };
++        // alone in the room, before anybody joined
++        let v = json_of(set(
++            &ka,
++            json!({"name": "TWO", "public": false, "password": "pw", "max_spectators": 4,
++                   "rules": {"rounds": 3, "round_time": 60, "life": 4000}}),
++        ));
++        assert_eq!(
++            (v["name"].clone(), v["public"].clone()),
++            (json!("TWO"), json!(false))
++        );
++        assert_eq!(
++            (v["locked"].clone(), v["max_spectators"].clone()),
++            (json!(true), json!(4))
++        );
++        assert_eq!(
++            (v["rules"]["rounds"].clone(), v["rules"]["life"].clone()),
++            (json!(3), json!(4000))
++        );
++        assert_eq!(v["rules"]["stage"], "dojo", "the stage is not an option");
++        // left out: kept; empty: no password
++        assert_eq!(json_of(set(&ka, json!({"name": "TWO"})))["locked"], true);
++        assert_eq!(json_of(set(&ka, json!({"password": ""})))["locked"], false);
++        // the challenger's seat still starts the match, with the new rules
++        let v = json_of(api.handle(req(
++            "POST",
++            &format!("/room/{code}/join"),
++            json!({"key": kb}),
++        )));
++        let id = v["matchup"]["id"].as_u64().unwrap();
++        assert_eq!(set(&kb, json!({"name": "MINE"})).status, 403);
++        assert_eq!(
++            set(&ka, json!({"name": "LATE"})).status,
++            409,
++            "picking fighters"
++        );
++        play_matchup(&api, id, [&ka, &kb], &kit);
++        for k in [&ka, &kb] {
++            json_of(api.handle(req(
++                "POST",
++                "/result",
++                json!({"key": k, "match_id": id, "winner": aid}),
++            )));
++        }
++        let poll = |key: &str| {
++            json_of(api.handle(req("GET", &format!("/room/{code}?key={key}"), Value::Null)))
++        };
++        assert_eq!(
++            (poll(&ka)["can_edit"].clone(), poll(&kb)["can_edit"].clone()),
++            (json!(true), json!(false))
++        );
++        // a rematch asked under other rules has to be asked again
++        let again = |key: &str| {
++            json_of(api.handle(req(
++                "POST",
++                &format!("/room/{code}/rematch"),
++                json!({"key": key}),
++            )))
++        };
++        again(&kb);
++        json_of(set(&ka, json!({"public": true})));
++        assert_eq!(
++            poll(&ka)["rematch"].as_array().unwrap().len(),
++            1,
++            "same rules"
++        );
++        json_of(set(&ka, json!({"rules": {"rounds": 1}})));
++        assert_eq!(poll(&ka)["rematch"], json!([]));
++        assert_eq!(poll(&kb)["rules"]["rounds"], 1);
++        assert!(again(&ka)["matchup"].is_null(), "waits for the other");
++        let next = again(&kb)["matchup"]["id"].as_u64();
++        assert!(next.is_some_and(|n| n != id));
++    }
++
+     #[test]
+     fn players_of_a_live_match_do_not_time_out() {
+         let kit = Kit::new();
