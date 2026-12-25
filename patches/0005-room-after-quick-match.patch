@@ -1,0 +1,240 @@
+diff --git a/src/api.rs b/src/api.rs
+index 54043f0..d98a30a 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -288,6 +288,8 @@ struct QueueEntry {
+     api: u32,
+     /// Only entries of the same game version meet (unknown meets anyone).
+     engine: Option<String>,
++    /// The game goes to a room after a quick match (`room: true`).
++    room: bool,
+ }
+ 
+ #[derive(Default)]
+@@ -2289,6 +2291,7 @@ impl Api {
+                 last_poll: Instant::now(),
+                 api: req.api,
+                 engine: req.engine.clone(),
++                room: v.get("room").and_then(Value::as_bool) == Some(true),
+             });
+         }
+         log::info!(
+@@ -2330,15 +2333,20 @@ impl Api {
+             })
+             .unwrap_or(Value::Null);
+             extend_found(&mut v["found"], est, high);
++            v["rooms"] = true.into();
+             return Ok(Response::json(200, &v));
+         }
+         let mine = q.iter().find(|e| e.id == me);
+-        ok(&QueueStatus {
++        let mut v = serde_json::to_value(QueueStatus {
+             queued: mine.is_some(),
+             waiting_secs: mine.map_or(0, |e| e.since.elapsed().as_secs()),
+             players_in_queue: q.len(),
+             found: None,
+         })
++        .unwrap_or(Value::Null);
++        // quick matches leave a room behind (see `try_start`)
++        v["rooms"] = true.into();
++        ok(&v)
+     }
+ 
+     /// Pair queued players (see [`matchmaking::pairs`]) and open relay sessions.
+@@ -2376,6 +2384,14 @@ impl Api {
+             let high = matchmaking::high_ping(est, self.high_ping_ms());
+             m.est_ping_ms = Some(est);
+             m.high_ping = high;
++            if !a.ranked && a.room && b.room {
++                m.after = Some(crate::matchup::RoomAfter {
++                    code: code.clone(),
++                    chars: [a.char_id.clone(), b.char_id.clone()],
++                    api: a.api,
++                    engine: a.engine.clone(),
++                });
++            }
+             let views = [
+                 self.matchup_view(s, &m, a.id),
+                 self.matchup_view(s, &m, b.id),
+@@ -3371,6 +3387,9 @@ impl Api {
+             r.running = Some(run.clone());
+             r.matchup = None;
+         }
++        if let Some(after) = m.after.take() {
++            self.room_after(store, rooms, m, after, run.clone());
++        }
+         m.started = Some(run);
+         log::info!(
+             "match {} started on relay session {session:08x}: {} vs {}",
+@@ -3381,6 +3400,56 @@ impl Api {
+         Ok(true)
+     }
+ 
++    /// A quick match started: the private room its players return to, where a
++    /// rematch works as in any other.
++    fn room_after(
++        &self,
++        store: &Store,
++        rooms: &mut HashMap<String, Room>,
++        m: &Matchup,
++        after: crate::matchup::RoomAfter,
++        run: Running,
++    ) {
++        self.expire_rooms(rooms);
++        if rooms.len() >= MAX_ROOMS || rooms.contains_key(&after.code) {
++            return;
++        }
++        // one hosted room per player
++        rooms.retain(|_, r| r.player(0).is_none_or(|h| h.account != m.players[0]));
++        let name = m.players.map(|id| Self::profile(store, id).name);
++        let mut role = 0;
++        let members = after.chars.map(|char_id| {
++            role += 1;
++            Member {
++                account: m.players[role - 1],
++                role: role as u8 - 1,
++                char_id,
++                last_seen: Instant::now(),
++                ready: false,
++            }
++        });
++        log::info!("room {} follows quick match {}", after.code, m.id);
++        rooms.insert(
++            after.code,
++            Room {
++                name: clean_name(&name.join(" - ")),
++                public: false,
++                password: None,
++                rules: m.rules.clone(),
++                max_spectators: 2,
++                members: members.into(),
++                kicked: Vec::new(),
++                created: Instant::now(),
++                running: Some(run),
++                matchup: None,
++                api: after.api,
++                engine: after.engine,
++                tournament: None,
++                server_hosted: false,
++            },
++        );
++    }
++
+     // ---- packages
+ 
+     fn fp_arg(fp: &str) -> Result<String, Response> {
+@@ -4039,6 +4108,84 @@ pub(crate) mod tests {
+         assert_eq!(fa["found"]["match_id"].as_u64(), Some(next));
+     }
+ 
++    #[test]
++    fn a_quick_match_leaves_a_room_for_the_rematch() {
++        let kit = Kit::new();
++        let api = api();
++        let (aid, ka) = register(&api);
++        let (_, kb) = register(&api);
++        let q = |k: &str, room: bool, ranked: bool| {
++            let body = json!({"key": k, "ranked": ranked, "room": room});
++            json_of(api.handle(req("POST", "/queue", body)))
++        };
++        let poll = |k: &str, code: &str| {
++            api.handle(req("GET", &format!("/room/{code}?key={k}"), Value::Null))
++        };
++        let finish = |id: u64| {
++            for k in [&ka, &kb] {
++                json_of(api.handle(req(
++                    "POST",
++                    "/result",
++                    json!({"key": k, "match_id": id, "winner": aid}),
++                )));
++            }
++        };
++        // a game that knows no such room, or a ranked match: none is made
++        for (room, ranked) in [(false, false), (true, true)] {
++            assert_eq!(q(&ka, true, ranked)["rooms"], true);
++            let found = q(&kb, room, ranked)["found"].clone();
++            let id = found["match_id"].as_u64().unwrap();
++            play_matchup(&api, id, [&ka, &kb], &kit);
++            assert!(lock(&api.rooms).is_empty());
++            finish(id);
++        }
++        q(&ka, true, false);
++        let found = q(&kb, true, false)["found"].clone();
++        let (id, code) = (
++            found["match_id"].as_u64().unwrap(),
++            found["code"].as_str().unwrap(),
++        );
++        assert!(lock(&api.rooms).is_empty(), "nobody confirmed yet");
++        play_matchup(&api, id, [&ka, &kb], &kit);
++        assert_eq!(
++            json_of(api.handle(req("GET", "/rooms", Value::Null))),
++            json!([])
++        );
++        finish(id);
++        let (va, vb) = (json_of(poll(&ka, code)), json_of(poll(&kb, code)));
++        assert_eq!(
++            (va["side"].clone(), vb["side"].clone()),
++            (json!(1), json!(2))
++        );
++        assert_eq!(vb["opponent"]["id"], aid);
++        // the rematch is a match like any other of a room
++        let again = |k: &str| {
++            json_of(api.handle(req(
++                "POST",
++                &format!("/room/{code}/rematch"),
++                json!({"key": k}),
++            )))
++        };
++        again(&kb);
++        assert_eq!(
++            json_of(poll(&ka, code))["rematch"]
++                .as_array()
++                .unwrap()
++                .len(),
++            1
++        );
++        let next = again(&ka)["matchup"]["id"].as_u64().unwrap();
++        assert_ne!(next, id);
++        play_matchup(&api, next, [&ka, &kb], &kit);
++        finish(next);
++        json_of(api.handle(req(
++            "POST",
++            &format!("/room/{code}/leave"),
++            json!({"key": ka}),
++        )));
++        assert_eq!(poll(&kb, code).status, 404);
++    }
++
+     #[test]
+     fn ranked_queue_matchup_reports_rates_characters_and_keeps_files() {
+         let kit = Kit::new();
+diff --git a/src/matchup.rs b/src/matchup.rs
+index 2b3f83b..4100d92 100644
+--- a/src/matchup.rs
++++ b/src/matchup.rs
+@@ -75,6 +75,17 @@ pub struct Matchup {
+     pub no_upload: [bool; 2],
+     /// When the sync phase began (the offline wait counts from it).
+     pub sync_since: Option<Instant>,
++    /// Quick matches: the room both players find after the match.
++    pub after: Option<RoomAfter>,
++}
++
++/// The private room a quick match leaves behind, for a rematch.
++#[derive(Clone, Debug)]
++pub struct RoomAfter {
++    pub code: String,
++    pub chars: [String; 2],
++    pub api: u32,
++    pub engine: Option<String>,
+ }
+ 
+ impl Matchup {
+@@ -107,6 +118,7 @@ impl Matchup {
+             high_ping: false,
+             no_upload: [false, false],
+             sync_since: None,
++            after: None,
+         }
+     }
+ 

@@ -40,6 +40,9 @@ As mudanças no servidor ficam em `patches/`:
 - `0004`: cor do servidor (`RUGEN_COLOR`, um dos nomes de `ServerColor.kt`;
   `/health` leva `color`). O jogo só aceita os nomes que conhece, e o vermelho
   é do servidor oficial.
+- `0005`: sala depois da partida rápida, para a revanche. Só quando os dois jogos
+  pedem (`room: true` em `POST /queue`); a resposta da fila leva `rooms: true`.
+  A sala é privada e usa o `code` da partida.
 
 ## Limites
 
