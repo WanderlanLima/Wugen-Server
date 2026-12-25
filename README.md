@@ -52,6 +52,11 @@ As mudanças no servidor ficam em `patches/`:
   o começo e o resultado em `POST /room/{código}/bot`; bot contra bot é sorteado na
   hora. O servidor confia no resultado que o jogo manda. Nada disso conta no
   ranking.
+- `0008`: regras da luta (`RUGEN_FIGHT_RULES`, nomes separados por vírgula, os de
+  `FightRules.kt`; vazio: as oficiais). `/health` leva `fight_rules`, e só entra
+  em sala ou fila o jogo que manda `fight_rules: true`. Os nomes viajam no
+  `engine` que cada jogador declara (`rugen 0.8.0-w1 rules:fury+parry`): regras
+  diferentes não começam a luta, e quem assiste usa as mesmas.
 
 ## Endereço novo a cada início
 

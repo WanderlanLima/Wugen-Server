@@ -30,6 +30,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".RulesActivity"
+            android:exported="false"
+            android:label="@string/rules_title" />
+
         <service
             android:name=".HostService"
             android:exported="false"

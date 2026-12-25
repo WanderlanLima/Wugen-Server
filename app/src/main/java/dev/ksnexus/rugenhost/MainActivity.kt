@@ -47,6 +47,9 @@ class MainActivity : Activity() {
             motd.setText(saved.getString("motd", ""))
         }
         toggle.setOnClickListener { toggleServer() }
+        findViewById<Button>(R.id.rules).setOnClickListener {
+            startActivity(Intent(this, RulesActivity::class.java))
+        }
         findViewById<Button>(R.id.play).setOnClickListener { HostState.status.url?.let(::play) }
         findViewById<Button>(R.id.copy).setOnClickListener { HostState.status.url?.let(::copy) }
         findViewById<Button>(R.id.share).setOnClickListener { HostState.status.url?.let(::share) }
@@ -65,6 +68,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        showRules()
         HostState.observe(onStatus)
         DataTasks.observe(::showData)
     }
@@ -84,7 +88,12 @@ class MainActivity : Activity() {
         val serverName = name.text.toString().trim().ifEmpty { getString(R.string.default_name) }
         val message = motd.text.toString().trim()
         saveNames(serverName, message)
-        HostService.start(this, serverName, message, color.id)
+        HostService.start(this, serverName, message, color.id, FightRules.load(this).names)
+    }
+
+    private fun showRules() {
+        findViewById<Button>(R.id.rules).text =
+            getString(R.string.rules_button, FightRules.load(this).title(this))
     }
 
     private fun swatch(choice: ServerColor) = View(this).apply {
@@ -122,6 +131,7 @@ class MainActivity : Activity() {
         val idle = isIdle(status)
         name.isEnabled = idle
         motd.isEnabled = idle
+        findViewById<View>(R.id.rules).isEnabled = idle
         colors.alpha = if (idle) 1f else 0.5f
         for (i in 0 until colors.childCount) colors.getChildAt(i).isEnabled = idle
         toggle.setText(if (idle) R.string.start else R.string.stop)
@@ -157,6 +167,8 @@ class MainActivity : Activity() {
                 motd.setText(result.info.motd)
                 saveNames(result.info.name, result.info.motd)
                 result.info.color?.let { pickColor(ServerColor.of(it)) }
+                result.info.rules?.let { FightRules.read(it).save(this) }
+                showRules()
                 tell(R.string.restore_done, getString(R.string.restore_done_body))
             }
             DataResult.Deleted -> tell(R.string.delete_done, getString(R.string.delete_done_body))
@@ -208,7 +220,10 @@ class MainActivity : Activity() {
         when (requestCode) {
             PICK_BACKUP -> DataTasks.backup(
                 this, file,
-                BackupInfo(name.text.toString().trim(), motd.text.toString().trim(), color.id, System.currentTimeMillis()),
+                BackupInfo(
+                    name.text.toString().trim(), motd.text.toString().trim(), color.id,
+                    FightRules.load(this).write(), System.currentTimeMillis(),
+                ),
             )
             PICK_RESTORE -> DataTasks.stage(this, file)
         }

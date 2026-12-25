@@ -54,6 +54,7 @@ class HostService : Service() {
             name = intent?.getStringExtra(EXTRA_NAME).orEmpty(),
             motd = intent?.getStringExtra(EXTRA_MOTD).orEmpty(),
             color = intent?.getStringExtra(EXTRA_COLOR).orEmpty(),
+            fightRules = intent?.getStringExtra(EXTRA_RULES).orEmpty(),
             log = HostState::log,
             publish = HostState::publish,
         ).also { it.start() }
@@ -117,13 +118,15 @@ class HostService : Service() {
         private const val EXTRA_NAME = "name"
         private const val EXTRA_MOTD = "motd"
         private const val EXTRA_COLOR = "color"
+        private const val EXTRA_RULES = "rules"
 
-        fun start(context: Context, name: String, motd: String, color: String) {
+        fun start(context: Context, name: String, motd: String, color: String, fightRules: String) {
             context.startForegroundService(
                 Intent(context, HostService::class.java)
                     .putExtra(EXTRA_NAME, name)
                     .putExtra(EXTRA_MOTD, motd)
-                    .putExtra(EXTRA_COLOR, color),
+                    .putExtra(EXTRA_COLOR, color)
+                    .putExtra(EXTRA_RULES, fightRules),
             )
         }
 

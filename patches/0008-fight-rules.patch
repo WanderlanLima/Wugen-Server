@@ -1,0 +1,220 @@
+diff --git a/src/api.rs b/src/api.rs
+index 926c472..0d9ec5f 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -315,6 +315,9 @@ pub struct ApiConfig {
+     /// The name of the server's colour in the game's lists ("blue"); the game
+     /// knows the names and keeps red for the official server.
+     pub color: String,
++    /// The fight mechanics this server's host turned on, by the names the
++    /// game knows ([`fight_rules`]); none: the official server's rules.
++    pub fight_rules: Vec<String>,
+     /// Public `host:port` of the UDP relay (the server's own address).
+     pub udp_public: Option<String>,
+     /// `RUGEN_DATA` (packages live in `packages/` under it); `None` = temp dir.
+@@ -536,6 +539,22 @@ fn clean_rules(v: Option<&Value>) -> Rules {
+     r
+ }
+ 
++/// The names in `RUGEN_FIGHT_RULES` (`parry,fury`): only what could be one,
++/// each once, sorted (both games compare the list as text).
++pub fn fight_rules(list: &str) -> Vec<String> {
++    let mut out: Vec<String> = list
++        .split(',')
++        .map(str::trim)
++        .filter(|n| (1..=24).contains(&n.len()))
++        .filter(|n| n.bytes().all(|c| c.is_ascii_lowercase() || c == b'_'))
++        .map(str::to_string)
++        .collect();
++    out.sort();
++    out.dedup();
++    out.truncate(64);
++    out
++}
++
+ /// Additive fields of a queue match ([`MatchInfo`] JSON): `high_ping` on
+ /// the match and `est_ping_ms` / `high_ping` on its `matchup`.
+ fn extend_found(found: &mut Value, est: u32, high: bool) {
+@@ -939,6 +958,9 @@ impl Api {
+                 if !self.cfg.color.is_empty() {
+                     v["color"] = json!(self.cfg.color);
+                 }
++                if !self.cfg.fight_rules.is_empty() {
++                    v["fight_rules"] = json!(self.cfg.fight_rules);
++                }
+                 // TURN budget, numbers only (older clients ignore it)
+                 if let Some(t) = &self.turn {
+                     v["turn"] = t.status(&self.store);
+@@ -1433,9 +1455,25 @@ impl Api {
+         ok(&list)
+     }
+ 
++    /// With fight rules of its own, only a game that says it knows them
++    /// plays here: another would simulate a different fight.
++    fn knows_fight_rules(&self, v: &Value) -> Result<(), Response> {
++        if self.cfg.fight_rules.is_empty()
++            || v.get("fight_rules").and_then(Value::as_bool) == Some(true)
++        {
++            return Ok(());
++        }
++        Err(err(
++            409,
++            "este servidor tem regras de luta próprias: atualize o Wugen \
++             (this server has its own fight rules: update Wugen)",
++        ))
++    }
++
+     fn create_room(&self, req: &Request, v: &Value) -> Res {
+         let s = &self.store;
+         let me = self.auth(s, req, v)?;
++        self.knows_fight_rules(v)?;
+         let char_id = clean_id(&str_field(v, "char", 64).unwrap_or_default());
+         let password = match str_field(v, "password", 64) {
+             Some(p) => Some(password::hash(&p).ok_or_else(|| err(500, "hash failed"))?),
+@@ -1516,6 +1554,7 @@ impl Api {
+     fn join_room(&self, req: &Request, v: &Value, code: &str) -> Res {
+         let s = &self.store;
+         let me = self.auth(s, req, v)?;
++        self.knows_fight_rules(v)?;
+         let char_id = clean_id(&str_field(v, "char", 64).unwrap_or_default());
+         let spectate = v.get("spectate").and_then(Value::as_bool).unwrap_or(false);
+         let code = code.trim().to_ascii_uppercase();
+@@ -2001,11 +2040,11 @@ impl Api {
+         rugen_proto::stream::MatchHeader {
+             v: rugen_proto::stream::STREAM_VERSION,
+             match_id: id,
+-            engine: v
+-                .get("engine")
+-                .and_then(Value::as_str)
+-                .map(|e| format!("rugen {e}"))
+-                .unwrap_or_default(),
++            engine: match (v.get("played"), v.get("engine")) {
++                (Some(Value::String(e)), _) => e.clone(),
++                (_, Some(Value::String(e))) => format!("rugen {e}"),
++                _ => String::new(),
++            },
+             seed: rugen_proto::stream::online_seed(id),
+             rules: v
+                 .get("rules")
+@@ -2426,6 +2465,7 @@ impl Api {
+ 
+     fn enter_queue(&self, req: &Request, v: &Value) -> Res {
+         let a = self.me(req, v)?;
++        self.knows_fight_rules(v)?;
+         let char_id = clean_id(&str_field(v, "char", 64).unwrap_or_default());
+         let ranked = v.get("ranked").and_then(Value::as_bool).unwrap_or(true);
+         let max_ping = v
+@@ -3488,6 +3528,8 @@ impl Api {
+             // each player's machine summary for replays: version, OS and
+             // architecture only (no graphics details, nothing personal)
+             "machines": Self::machines(m),
++            // the version with the fight rules, for a replay of this match
++            "played": m.ready[0].as_ref().map(|r| r.engine.clone()),
+         })
+         .to_string();
+         db(store.set_setup(m.id, &setup))?;
+@@ -4253,6 +4295,51 @@ pub(crate) mod tests {
+     /// A match learned from the hub push leaves its `found` entry behind
+     /// (only a poll clears it): queueing again must start a new search,
+     /// not hand back that old match.
++    /// A server with rules of its own tells them, and takes only games that
++    /// know them; without any, nothing changes.
++    #[test]
++    fn fight_rules_are_told_and_asked_for() {
++        assert_eq!(
++            fight_rules(" parry,fury,,parry,NO,no-dash, clash"),
++            ["clash", "fury", "parry"]
++        );
++        let plain = api();
++        let info = json_of(plain.handle(req("GET", "/health", Value::Null)));
++        assert!(info.get("fight_rules").is_none());
++        let api = Api::new(
++            Store::open(None).unwrap(),
++            ApiConfig {
++                fight_rules: fight_rules("parry,fury"),
++                ..Default::default()
++            },
++            Arc::new(Relay::default()),
++        );
++        let info = json_of(api.handle(req("GET", "/health", Value::Null)));
++        assert_eq!(info["fight_rules"], json!(["fury", "parry"]));
++        let (_, ka) = register(&api);
++        let (_, kb) = register(&api);
++        let status = |path: &str, v: Value| api.handle(req("POST", path, v)).status;
++        assert_eq!(status("/room", json!({"key": ka})), 409);
++        assert_eq!(status("/queue", json!({"key": ka})), 409);
++        let room = json_of(api.handle(req(
++            "POST",
++            "/room",
++            json!({"key": ka, "fight_rules": true}),
++        )));
++        let join = format!("/room/{}/join", room["code"].as_str().unwrap());
++        assert_eq!(status(&join, json!({"key": kb})), 409);
++        assert_eq!(status(&join, json!({"key": kb, "fight_rules": true})), 200);
++        // a replay says what its match was played with
++        let h = api.header_from_setup(
++            &api.store,
++            1,
++            &json!({"engine": "0.8.0-w1", "played": "rugen 0.8.0-w1 rules:parry"}).to_string(),
++            false,
++            [1, 2],
++        );
++        assert_eq!(h.engine, "rugen 0.8.0-w1 rules:parry");
++    }
++
+     #[test]
+     fn queueing_again_never_returns_an_old_match() {
+         let api = api();
+diff --git a/src/main.rs b/src/main.rs
+index 48788a4..cd663f0 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -17,6 +17,7 @@
+ //! RUGEN_NAME        --name      server name in server lists        rugen server
+ //! RUGEN_MOTD                    message of the day
+ //! RUGEN_COLOR                   colour in the game's server lists, by name (blue)
++//! RUGEN_FIGHT_RULES             fight mechanics to play with, by name (parry,fury)
+ //! RUST_LOG                      log filter                         info
+ //! RUGEN_PKG_DAYS                days a package is kept after its   3
+ //!                               upload, whatever uses it (the game's consent dialog says it)
+@@ -154,6 +155,7 @@ struct Settings {
+     name: String,
+     motd: String,
+     color: String,
++    fight_rules: Vec<String>,
+ }
+ 
+ fn settings() -> Settings {
+@@ -187,6 +189,7 @@ fn settings() -> Settings {
+             .unwrap_or_else(|| "rugen server".into()),
+         motd: env("RUGEN_MOTD").unwrap_or_default(),
+         color: env("RUGEN_COLOR").unwrap_or_default(),
++        fight_rules: api::fight_rules(&env("RUGEN_FIGHT_RULES").unwrap_or_default()),
+     }
+ }
+ 
+@@ -269,7 +272,7 @@ fn main() {
+              rugen-server --announce <https address>\n\
+              rugen-server --gen-key | --block <fingerprint> [--reason text] | --unblock <fingerprint> | --blocklist\n\
+              rugen-server --delete-accounts <name prefix> [--yes] | --reset-password <username>\n\
+-             env: RUGEN_BIND RUGEN_UDP_BIND RUGEN_UDP_PUBLIC RUGEN_PUBLIC_URL RUGEN_DATA RUGEN_NAME RUGEN_MOTD RUGEN_COLOR RUST_LOG\n\
++             env: RUGEN_BIND RUGEN_UDP_BIND RUGEN_UDP_PUBLIC RUGEN_PUBLIC_URL RUGEN_DATA RUGEN_NAME RUGEN_MOTD RUGEN_COLOR RUGEN_FIGHT_RULES RUST_LOG\n\
+              \x20    RUGEN_SIGNING_KEY RUGEN_SIGNING_KEY_FILE RUGEN_OFFICIAL_KEY RUGEN_OFFICIAL_URL RUGEN_OFFICIAL_PULL\n\
+              \x20    RUGEN_ADMIN_TOKEN RUGEN_AUTO_BLOCK_LIARS RUGEN_AUTO_BLOCK_DESYNCS RUGEN_AUTO_BLOCK_ANALYSIS\n\
+              \x20    RUGEN_WORKERS RUGEN_RATE_ACCOUNT RUGEN_RATE_IP RUGEN_RATE_ANON RUGEN_RATE_REGISTER RUGEN_RATE_RELAY RUGEN_RATE_ADMIN RUGEN_HIGH_PING_MS\n\
+@@ -652,6 +655,7 @@ fn run(s: Settings) -> Result<(), Box<dyn std::error::Error>> {
+         name: s.name.clone(),
+         motd: s.motd.clone(),
+         color: s.color.clone(),
++        fight_rules: s.fight_rules.clone(),
+         udp_public: None,
+         data: Some(s.data.clone()),
+         pkg,
+@@ -803,6 +807,7 @@ mod tests {
+             name: String::new(),
+             motd: String::new(),
+             color: String::new(),
++            fight_rules: Vec::new(),
+         };
+         let bound: SocketAddr = "0.0.0.0:7001".parse().unwrap();
+         assert_eq!(udp_public(&s, bound), "rugen.example.com:7001");
