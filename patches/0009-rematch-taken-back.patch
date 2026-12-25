@@ -1,0 +1,38 @@
+diff --git a/src/api.rs b/src/api.rs
+index 0d9ec5f..1b37bf3 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -1676,6 +1676,7 @@ impl Api {
+                 .filter(|m| m.role < 2 && m.ready)
+                 .map(|m| m.account)
+                 .collect();
++            view["can_unask"] = true.into();
+             view["can_edit"] = r.player(0).is_some_and(|h| h.account == me.id).into();
+         }
+         if let Some(t) = r.tournament.as_ref().filter(|t| t.bots > 0) {
+@@ -1866,7 +1867,8 @@ impl Api {
+             .iter_mut()
+             .find(|m| m.account == me.id && m.role < 2)
+             .ok_or_else(|| err(403, "not a player of this room"))?;
+-        m.ready = true;
++        // `on: false` takes the request back
++        m.ready = v.get("on").and_then(Value::as_bool) != Some(false);
+         m.last_seen = Instant::now();
+         let both = r.members.iter().filter(|m| m.role < 2 && m.ready).count() == 2;
+         if both {
+@@ -4972,6 +4974,15 @@ pub(crate) mod tests {
+         // the other player hears about it
+         let a_id = &first["members"][0]["profile"]["id"];
+         assert_eq!(asked(&kb), json!([a_id]));
++        // taken back, and asked again
++        for (on, want) in [(false, json!([])), (true, json!([a_id]))] {
++            json_of(api.handle(req(
++                "POST",
++                &format!("/room/{code}/rematch"),
++                json!({"key": ka, "on": on}),
++            )));
++            assert_eq!(asked(&kb), want);
++        }
+         let again = json_of(api.handle(req(
+             "POST",
+             &format!("/room/{code}/rematch"),

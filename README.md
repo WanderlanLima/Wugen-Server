@@ -57,6 +57,8 @@ As mudanças no servidor ficam em `patches/`:
   em sala ou fila o jogo que manda `fight_rules: true`. Os nomes viajam no
   `engine` que cada jogador declara (`rugen 0.8.0-w1 rules:fury+parry`): regras
   diferentes não começam a luta, e quem assiste usa as mesmas.
+- `0009`: desistir da revanche (`POST /room/{código}/rematch` com `on: false`;
+  `GET /room/{código}` leva `can_unask: true`).
 
 ## Endereço novo a cada início
 
