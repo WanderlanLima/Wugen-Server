@@ -45,6 +45,13 @@ As mudanças no servidor ficam em `patches/`:
   A sala é privada e usa o `code` da partida.
 - `0006`: `rugen-server --announce <endereço>` publica o endereço atual, assinado
   com a chave do servidor (veja abaixo).
+- `0007`: torneio completado com bots (`bots`: 1 fácil, 2 normal, 3 difícil, em
+  `POST /room`; `/health` leva `bots: true`). Os bots ocupam as vagas vazias, como
+  os últimos seeds, quando o jogo de todos os inscritos sabe lutar contra eles.
+  Cada jogador luta contra o seu no próprio celular, vários ao mesmo tempo, e avisa
+  o começo e o resultado em `POST /room/{código}/bot`; bot contra bot é sorteado na
+  hora. O servidor confia no resultado que o jogo manda. Nada disso conta no
+  ranking.
 
 ## Endereço novo a cada início
 
