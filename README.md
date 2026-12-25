@@ -43,10 +43,24 @@ As mudanças no servidor ficam em `patches/`:
 - `0005`: sala depois da partida rápida, para a revanche. Só quando os dois jogos
   pedem (`room: true` em `POST /queue`); a resposta da fila leva `rooms: true`.
   A sala é privada e usa o `code` da partida.
+- `0006`: `rugen-server --announce <endereço>` publica o endereço atual, assinado
+  com a chave do servidor (veja abaixo).
+
+## Endereço novo a cada início
+
+Com o túnel no ar, o app publica o endereço atual na rede do
+[Pkarr](https://github.com/pubky/pkarr) e repete a cada 30 minutos. Quando um
+servidor salvo não responde, o Wugen procura por ali, confere a assinatura e só
+troca o endereço se o servidor novo provar a mesma chave.
+
+- É público: quem conhece a chave do servidor (todo jogador que já entrou nele)
+  acha o endereço atual. Os sites que recebem o recado veem o IP do celular.
+  Nomes, contas e lutas não são publicados.
+- O link de convite continua valendo para a primeira vez, ou se isso falhar.
 
 ## Limites
 
-- O endereço muda a cada início. O Quick Tunnel é destinado a testes e não tem
+- O endereço muda a cada início (o jogo acha o novo sozinho). O Quick Tunnel é destinado a testes e não tem
   garantia de disponibilidade.
 - As partidas usam WebSocket, porque o túnel não transporta UDP.
 - O servidor só escuta em `127.0.0.1`: ninguém entra pela rede local.

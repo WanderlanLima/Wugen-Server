@@ -1,0 +1,198 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 8eb206b..22d71d7 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1759,6 +1759,7 @@ dependencies = [
+  "log",
+  "mimalloc",
+  "reqwest",
++ "ring",
+  "rugen-content",
+  "rugen-fair",
+  "rugen-formats",
+diff --git a/Cargo.toml b/Cargo.toml
+index fc20f60..385295e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -25,6 +25,8 @@ rusqlite = { version = "0.37", features = ["bundled"] }
+ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+ axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "query"] }
+ argon2 = "0.5"
++# signs the address record of `--announce` (already in the tree through rustls)
++ring = "0.17"
+ # split + batched writes of the /relay WebSocket
+ futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+ # HTTPS client: pulls the official truth feed and calls the Cloudflare TURN
+diff --git a/src/announce.rs b/src/announce.rs
+new file mode 100644
+index 0000000..c77d061
+--- /dev/null
++++ b/src/announce.rs
+@@ -0,0 +1,121 @@
++//! `rugen-server --announce <url>`: tell the players who know this server's
++//! key where it is now. A phone behind a quick tunnel gets another address at
++//! every start.
++//!
++//! The record is a Pkarr packet (<https://github.com/pubky/pkarr>): the
++//! address in a DNS TXT record, signed with the server's own key and kept in
++//! the BitTorrent DHT, reached over the HTTP relays. It is dropped there after
++//! some hours, so whoever hosts repeats the command.
++
++use ring::signature::{Ed25519KeyPair, KeyPair};
++use rugen_fair::trust::SigningKey;
++use std::time::Duration;
++
++/// Public relays; `RUGEN_ANNOUNCE_RELAYS` (comma separated) replaces them.
++const RELAYS: &str = "https://pkarr.pubky.app,https://pkarr.pubky.org";
++
++/// z-base-32 of a 32-byte key: its name in the DHT.
++fn z32(key: &[u8; 32]) -> String {
++    const ALPHABET: &[u8; 32] = b"ybndrfg8ejkmcpqxot1uwisza345h769";
++    let bit = |i: usize| key.get(i / 8).is_some_and(|b| b >> (7 - i % 8) & 1 == 1);
++    (0..52)
++        .map(|c| (0..5).fold(0, |v, i| v << 1 | usize::from(bit(c * 5 + i))))
++        .map(|v| ALPHABET[v] as char)
++        .collect()
++}
++
++/// The DNS message: one TXT record `_wugen.<key>` = `u=<url>`.
++fn record(name: &str, url: &str) -> Vec<u8> {
++    let text = format!("u={url}");
++    let mut v = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0];
++    for label in ["_wugen", name] {
++        v.push(label.len() as u8);
++        v.extend(label.as_bytes());
++    }
++    // root, TXT, IN, TTL 30 s
++    v.extend([0, 0, 16, 0, 1, 0, 0, 0, 30]);
++    v.extend((text.len() as u16 + 1).to_be_bytes());
++    v.push(text.len() as u8);
++    v.extend(text.as_bytes());
++    v
++}
++
++/// The name to publish under and the signed body, `seq` microseconds old.
++fn packet(key: &SigningKey, url: &str, seq: u64) -> Result<(String, Vec<u8>), String> {
++    if !url.starts_with("https://") || url.len() > 200 || !url.bytes().all(|b| b.is_ascii_graphic())
++    {
++        return Err(format!("{url:?}: expected a short https address"));
++    }
++    let mut seed = [0; 32];
++    let hex = key.seed_hex();
++    for (i, b) in seed.iter_mut().enumerate() {
++        *b = hex
++            .get(2 * i..2 * i + 2)
++            .and_then(|h| u8::from_str_radix(h, 16).ok())
++            .ok_or("signing key")?;
++    }
++    let pair = Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|e| e.to_string())?;
++    let public: [u8; 32] = pair
++        .public_key()
++        .as_ref()
++        .try_into()
++        .map_err(|_| "public key")?;
++    let name = z32(&public);
++    let v = record(&name, url);
++    let mut message = format!("3:seqi{seq}e1:v{}:", v.len()).into_bytes();
++    message.extend(&v);
++    let mut body = pair.sign(&message).as_ref().to_vec();
++    body.extend(seq.to_be_bytes());
++    body.extend(v);
++    Ok((name, body))
++}
++
++/// Publish on every relay (they do not see each other's news at once). Fine
++/// when one of them took it.
++pub fn announce(key: &SigningKey, url: &str) -> Result<(), String> {
++    let seq = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_err(|e| e.to_string())?
++        .as_micros() as u64;
++    let (name, body) = packet(key, url, seq)?;
++    let agent: ureq::Agent = ureq::Agent::config_builder()
++        .timeout_global(Some(Duration::from_secs(20)))
++        .http_status_as_error(false)
++        .user_agent("wugen-server")
++        .build()
++        .into();
++    let relays = std::env::var("RUGEN_ANNOUNCE_RELAYS").unwrap_or_else(|_| RELAYS.into());
++    let mut taken = 0;
++    for relay in relays.split(',').map(str::trim).filter(|r| !r.is_empty()) {
++        match agent.put(format!("{relay}/{name}")).send(&body[..]) {
++            Ok(r) if r.status().is_success() => {
++                log::info!("announced on {relay}");
++                taken += 1;
++            }
++            Ok(r) => log::warn!("announce: {relay}: http {}", r.status().as_u16()),
++            Err(e) => log::warn!("announce: {relay}: {e}"),
++        }
++    }
++    (taken > 0)
++        .then_some(())
++        .ok_or_else(|| "announce: no relay took the address".into())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The game checks this same packet (`rugen_net::beacon`).
++    #[test]
++    fn the_packet_is_the_one_the_game_reads() {
++        let key = SigningKey::parse(&"07".repeat(32)).unwrap();
++        let (name, body) = packet(&key, "https://blue-cat.trycloudflare.com", 1_700_000).unwrap();
++        assert_eq!(name.len(), 52);
++        let hex: String = body.iter().map(|b| format!("{b:02x}")).collect();
++        assert!(hex.starts_with("f50de69d75c97343bf0399ac9b500664"));
++        assert_eq!(name, "7jfgaa9nutjyixzikb7tgmsf9gkwq7iqz498zr1nd5ig1fng4esy");
++        assert_eq!(&body[64..72], 1_700_000u64.to_be_bytes());
++        assert!(packet(&key, "http://blue-cat.trycloudflare.com", 1).is_err());
++        assert!(packet(&key, "https://a b", 1).is_err());
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index f4a77f7..48788a4 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -86,6 +86,8 @@
+ //! `rugen.db.<time>.bak`); the server must be stopped.
+ //! `rugen-server --healthcheck` probes `GET /health` on the bind port and
+ //! exits 0 / 1 (container health checks without curl).
++//! `rugen-server --announce <url>` publishes the address this server answers at
++//! now, signed with its key (see `announce`), and exits.
+ //! `rugen-server --gen-key` prints a new signing key pair.
+ //! `rugen-server --block <fp> [--reason text] | --unblock <fp> | --blocklist`
+ //! edit / show this server's blocklist (works while the server runs).
+@@ -104,6 +106,7 @@
+ #[global_allocator]
+ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+ 
++mod announce;
+ mod api;
+ mod backup;
+ mod bench;
+@@ -263,6 +266,7 @@ fn main() {
+         println!(
+             "rugen-server [--bind 0.0.0.0:8080] [--udp-bind 0.0.0.0:7001|off] [--data /data] [--name NAME] [--healthcheck] [--backup out.db]\n\
+              rugen-server --backup-now | --restore <object key|name|latest>\n\
++             rugen-server --announce <https address>\n\
+              rugen-server --gen-key | --block <fingerprint> [--reason text] | --unblock <fingerprint> | --blocklist\n\
+              rugen-server --delete-accounts <name prefix> [--yes] | --reset-password <username>\n\
+              env: RUGEN_BIND RUGEN_UDP_BIND RUGEN_UDP_PUBLIC RUGEN_PUBLIC_URL RUGEN_DATA RUGEN_NAME RUGEN_MOTD RUGEN_COLOR RUST_LOG\n\
+@@ -278,6 +282,16 @@ fn main() {
+         return;
+     }
+     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
++    let args: Vec<String> = std::env::args().collect();
++    if let Some(i) = args.iter().position(|a| a == "--announce") {
++        let url = args.get(i + 1).map_or("", String::as_str);
++        let done = truth::load_key(&s.data).and_then(|(key, _)| announce::announce(&key, url));
++        if let Err(e) = done {
++            log::error!("{e}");
++            std::process::exit(1);
++        }
++        return;
++    }
+     if let (Some((before, _)), Some((soft, hard))) = (sys::fd_limit(), sys::raise_fd_limit()) {
+         log::info!("open files: limit {soft} (was {before}, hard {hard})");
+     }

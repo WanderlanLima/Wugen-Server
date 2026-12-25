@@ -23,6 +23,10 @@ data class ServerCounts(val online: Int, val rooms: Int, val matches: Int)
 
 private val TUNNEL_URL = Regex("""https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com""")
 
+/** The published address is forgotten after some hours: say it again. */
+private val ANNOUNCE_EVERY = TimeUnit.MINUTES.toNanos(30)
+private val ANNOUNCE_RETRY = TimeUnit.MINUTES.toNanos(1)
+
 /** The public address in a line of cloudflared's log, if it has one. */
 fun tunnelUrl(line: String): String? = TUNNEL_URL.find(line)?.value
 
@@ -120,12 +124,28 @@ class HostSession(
         val readyUrl = "http://127.0.0.1:$metricsPort/ready"
         if (!waitFor(90, tunnel, "o túnel") { url != null && get(readyUrl) != null }) return
 
+        // tells the players' games, by this server's key, where it is now
+        var announce: Process? = null
+        var announceAt = System.nanoTime()
+
         do {
             if (!server.isAlive) throw Failure("o servidor encerrou (código ${server.exitValue()})")
             if (!tunnel.isAlive) throw Failure("o túnel encerrou (código ${tunnel.exitValue()})")
             val phase = if (get(readyUrl) != null) Phase.ONLINE else Phase.RECONNECTING
             val counts = get(healthUrl)?.let(::serverCounts) ?: ServerCounts(0, 0, 0)
             publish(HostStatus(phase, url, counts))
+            announce?.takeIf { !it.isAlive }?.let {
+                val wait = if (it.exitValue() == 0) ANNOUNCE_EVERY else ANNOUNCE_RETRY
+                announceAt = System.nanoTime() + wait
+                processes -= it
+                announce = null
+            }
+            if (phase == Phase.ONLINE && announce == null && System.nanoTime() - announceAt >= 0) {
+                announce = spawn(
+                    "announce", listOf(serverBinary.path, "--announce", url!!),
+                    mapOf("RUGEN_DATA" to dataDir.path, "RUST_LOG" to "info"),
+                ) {}.also { processes += it }
+            }
         } while (!stop.await(3, TimeUnit.SECONDS))
     }
 
