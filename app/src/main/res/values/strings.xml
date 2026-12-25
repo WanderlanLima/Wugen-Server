@@ -4,6 +4,16 @@
     <string name="intro">Crie um servidor de Wugen neste celular e convide amigos de qualquer lugar.</string>
     <string name="label_name">Nome do servidor</string>
     <string name="label_motd">Mensagem de boas-vindas</string>
+    <string name="label_color">Cor do servidor: %1$s</string>
+    <string name="color_note">Todos veem esta cor no jogo e no convite. O vermelho é só do servidor oficial.</string>
+    <string name="color_blue">azul</string>
+    <string name="color_cyan">ciano</string>
+    <string name="color_green">verde</string>
+    <string name="color_yellow">amarelo</string>
+    <string name="color_purple">roxo</string>
+    <string name="color_pink">rosa</string>
+    <string name="color_brown">marrom</string>
+    <string name="color_gray">cinza</string>
     <string name="default_name">Meu servidor Wugen</string>
     <string name="start">Iniciar servidor</string>
     <string name="stop">Parar servidor</string>

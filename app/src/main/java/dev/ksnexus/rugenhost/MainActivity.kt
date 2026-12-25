@@ -7,6 +7,8 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +16,7 @@ import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.text.DateFormat
@@ -25,6 +28,8 @@ class MainActivity : Activity() {
     private lateinit var name: EditText
     private lateinit var motd: EditText
     private lateinit var toggle: Button
+    private lateinit var colors: LinearLayout
+    private var color = ServerColor.BLUE
     private val onStatus: (HostStatus) -> Unit = ::show
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,8 +38,11 @@ class MainActivity : Activity() {
         name = findViewById(R.id.name)
         motd = findViewById(R.id.motd)
         toggle = findViewById(R.id.toggle)
+        colors = findViewById(R.id.colors)
+        val saved = getPreferences(MODE_PRIVATE)
+        for (choice in ServerColor.entries) colors.addView(swatch(choice))
+        pickColor(ServerColor.of(saved.getString("color", null)))
         if (savedInstanceState == null) {
-            val saved = getPreferences(MODE_PRIVATE)
             name.setText(saved.getString("name", getString(R.string.default_name)))
             motd.setText(saved.getString("motd", ""))
         }
@@ -76,8 +84,33 @@ class MainActivity : Activity() {
         val serverName = name.text.toString().trim().ifEmpty { getString(R.string.default_name) }
         val message = motd.text.toString().trim()
         saveNames(serverName, message)
-        HostService.start(this, serverName, message)
+        HostService.start(this, serverName, message, color.id)
     }
+
+    private fun swatch(choice: ServerColor) = View(this).apply {
+        val gap = dp(3)
+        layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { setMargins(gap, 0, gap, 0) }
+        contentDescription = getString(choice.label)
+        isFocusable = true
+        setOnClickListener { pickColor(choice) }
+    }
+
+    private fun pickColor(choice: ServerColor) {
+        color = choice
+        getPreferences(MODE_PRIVATE).edit().putString("color", choice.id).apply()
+        findViewById<TextView>(R.id.color_name).text = getString(R.string.label_color, getString(choice.label))
+        for ((i, each) in ServerColor.entries.withIndex()) {
+            val view = colors.getChildAt(i)
+            view.isSelected = each == choice
+            view.background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(Color.BLACK or each.rgb)
+                if (each == choice) setStroke(dp(4), Color.WHITE)
+            }
+        }
+    }
+
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
     private fun saveNames(serverName: String, message: String) {
         getPreferences(MODE_PRIVATE).edit().putString("name", serverName).putString("motd", message).apply()
@@ -89,6 +122,8 @@ class MainActivity : Activity() {
         val idle = isIdle(status)
         name.isEnabled = idle
         motd.isEnabled = idle
+        colors.alpha = if (idle) 1f else 0.5f
+        for (i in 0 until colors.childCount) colors.getChildAt(i).isEnabled = idle
         toggle.setText(if (idle) R.string.start else R.string.stop)
         findViewById<TextView>(R.id.status).text = statusText(this, status)
         findViewById<View>(R.id.online).visibility = if (status.url == null) View.GONE else View.VISIBLE
@@ -121,6 +156,7 @@ class MainActivity : Activity() {
                 name.setText(result.info.name)
                 motd.setText(result.info.motd)
                 saveNames(result.info.name, result.info.motd)
+                result.info.color?.let { pickColor(ServerColor.of(it)) }
                 tell(R.string.restore_done, getString(R.string.restore_done_body))
             }
             DataResult.Deleted -> tell(R.string.delete_done, getString(R.string.delete_done_body))
@@ -172,7 +208,7 @@ class MainActivity : Activity() {
         when (requestCode) {
             PICK_BACKUP -> DataTasks.backup(
                 this, file,
-                BackupInfo(name.text.toString().trim(), motd.text.toString().trim(), System.currentTimeMillis()),
+                BackupInfo(name.text.toString().trim(), motd.text.toString().trim(), color.id, System.currentTimeMillis()),
             )
             PICK_RESTORE -> DataTasks.stage(this, file)
         }

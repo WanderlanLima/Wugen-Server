@@ -11,8 +11,8 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.concurrent.thread
 
-/** What a backup says about itself. */
-data class BackupInfo(val name: String, val motd: String, val createdMillis: Long)
+/** What a backup says about itself; `color` is null in those made before 0.1.8. */
+data class BackupInfo(val name: String, val motd: String, val color: String?, val createdMillis: Long)
 
 /**
  * The server's data on disk: back it up, restore it, delete it.
@@ -55,6 +55,7 @@ class ServerData(private val serverBinary: File, private val dataDir: File, priv
             setProperty("format", FORMAT.toString())
             setProperty("name", info.name)
             setProperty("motd", info.motd)
+            info.color?.let { setProperty("color", it) }
             setProperty("created", info.createdMillis.toString())
         }
         ZipOutputStream(out).use { zip ->
@@ -181,6 +182,7 @@ class ServerData(private val serverBinary: File, private val dataDir: File, priv
         return BackupInfo(
             about.getProperty("name").orEmpty(),
             about.getProperty("motd").orEmpty(),
+            about.getProperty("color"),
             about.getProperty("created")?.toLongOrNull() ?: 0,
         )
     }

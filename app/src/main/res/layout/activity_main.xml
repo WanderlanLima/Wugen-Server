@@ -53,6 +53,25 @@
             android:inputType="textCapSentences"
             android:maxLength="120" />
 
+        <TextView
+            android:id="@+id/color_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" />
+
+        <LinearLayout
+            android:id="@+id/colors"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/color_note" />
+
         <Button
             android:id="@+id/toggle"
             android:layout_width="match_parent"

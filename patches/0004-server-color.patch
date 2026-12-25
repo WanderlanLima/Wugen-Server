@@ -1,0 +1,130 @@
+diff --git a/src/api.rs b/src/api.rs
+index 0df08a7..54043f0 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -294,6 +294,9 @@ struct QueueEntry {
+ pub struct ApiConfig {
+     pub name: String,
+     pub motd: String,
++    /// The name of the server's colour in the game's lists ("blue"); the game
++    /// knows the names and keeps red for the official server.
++    pub color: String,
+     /// Public `host:port` of the UDP relay (the server's own address).
+     pub udp_public: Option<String>,
+     /// `RUGEN_DATA` (packages live in `packages/` under it); `None` = temp dir.
+@@ -907,6 +910,9 @@ impl Api {
+                     return Ok(Response::json(200, v));
+                 }
+                 let mut v = serde_json::to_value(db(self.info())?).unwrap_or(Value::Null);
++                if !self.cfg.color.is_empty() {
++                    v["color"] = json!(self.cfg.color);
++                }
+                 // TURN budget, numbers only (older clients ignore it)
+                 if let Some(t) = &self.turn {
+                     v["turn"] = t.status(&self.store);
+@@ -3845,6 +3851,7 @@ pub(crate) mod tests {
+             ApiConfig {
+                 name: "test".into(),
+                 motd: "hello".into(),
++                color: "blue".into(),
+                 udp_public: Some("relay.example.com:7001".into()),
+                 pkg,
+                 ..Default::default()
+@@ -4677,6 +4684,7 @@ pub(crate) mod tests {
+         assert_eq!(r.status, 404);
+         let info = json_of(api.handle(req("GET", "/health", Value::Null)));
+         assert_eq!(info["motd"], "hello");
++        assert_eq!(info["color"], "blue");
+         assert_eq!(info["name"], "test");
+         assert!(info["version"].as_str().is_some());
+     }
+diff --git a/src/invite.html b/src/invite.html
+index 6123570..e9bc8e1 100644
+--- a/src/invite.html
++++ b/src/invite.html
+@@ -8,11 +8,12 @@
+ <meta property="og:description" content="Toque para entrar neste servidor.">
+ <title>Convite para jogar Wugen</title>
+ <style>
+-:root { color-scheme: dark; }
++:root { color-scheme: dark; --server: #e4572e; }
+ * { box-sizing: border-box; }
+ body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+   background: #16181d; color: #f2efe9; font: 17px/1.5 system-ui, sans-serif; }
+ main { width: 100%; max-width: 420px; }
++h1::before { content: ""; display: block; width: 64px; height: 8px; margin-bottom: 14px; background: var(--server); }
+ h1 { margin: 0; font-size: 30px; line-height: 1.15; overflow-wrap: anywhere; }
+ p { margin: 8px 0 0; color: #b9b6af; overflow-wrap: anywhere; }
+ a.open, button { display: block; width: 100%; min-height: 56px; border: 0; border-radius: 6px;
+@@ -53,6 +54,10 @@ const room = (new URLSearchParams(location.search).get("sala") || "").toUpperCas
+ const hasRoom = /^[A-Z0-9]{4,8}$/.test(room);
+ const path = `server/${host}` + (hasRoom ? `/room/${room}` : "");
+ 
++// the colours the game knows; red is the official server's
++const colors = { blue: "#2f6fde", cyan: "#1fa3b8", green: "#2e9e5b", yellow: "#e0b020",
++  purple: "#8a4fd0", pink: "#e07ac0", brown: "#8c6239", gray: "#7a7f87" };
++
+ // without the game installed, Android browsers go to the fallback address
+ $("open").href = /Android/i.test(navigator.userAgent)
+   ? `intent://${path}#Intent;scheme=rugen;package=io.github.wanderlanlima.wugen;` +
+@@ -80,6 +85,7 @@ async function refresh() {
+     if (!answer.ok) throw new Error(answer.status);
+     const s = await answer.json();
+     $("name").textContent = s.name;
++    if (Object.hasOwn(colors, s.color)) document.documentElement.style.setProperty("--server", colors[s.color]);
+     $("motd").textContent = s.motd;
+     $("motd").hidden = !s.motd;
+     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+diff --git a/src/main.rs b/src/main.rs
+index 0467c44..f4a77f7 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -16,6 +16,7 @@
+ //! RUGEN_DATA        --data      directory of rugen.db              /data
+ //! RUGEN_NAME        --name      server name in server lists        rugen server
+ //! RUGEN_MOTD                    message of the day
++//! RUGEN_COLOR                   colour in the game's server lists, by name (blue)
+ //! RUST_LOG                      log filter                         info
+ //! RUGEN_PKG_DAYS                days a package is kept after its   3
+ //!                               upload, whatever uses it (the game's consent dialog says it)
+@@ -149,6 +150,7 @@ struct Settings {
+     data: PathBuf,
+     name: String,
+     motd: String,
++    color: String,
+ }
+ 
+ fn settings() -> Settings {
+@@ -181,6 +183,7 @@ fn settings() -> Settings {
+             .or_else(|| env("RUGEN_NAME"))
+             .unwrap_or_else(|| "rugen server".into()),
+         motd: env("RUGEN_MOTD").unwrap_or_default(),
++        color: env("RUGEN_COLOR").unwrap_or_default(),
+     }
+ }
+ 
+@@ -262,7 +265,7 @@ fn main() {
+              rugen-server --backup-now | --restore <object key|name|latest>\n\
+              rugen-server --gen-key | --block <fingerprint> [--reason text] | --unblock <fingerprint> | --blocklist\n\
+              rugen-server --delete-accounts <name prefix> [--yes] | --reset-password <username>\n\
+-             env: RUGEN_BIND RUGEN_UDP_BIND RUGEN_UDP_PUBLIC RUGEN_PUBLIC_URL RUGEN_DATA RUGEN_NAME RUGEN_MOTD RUST_LOG\n\
++             env: RUGEN_BIND RUGEN_UDP_BIND RUGEN_UDP_PUBLIC RUGEN_PUBLIC_URL RUGEN_DATA RUGEN_NAME RUGEN_MOTD RUGEN_COLOR RUST_LOG\n\
+              \x20    RUGEN_SIGNING_KEY RUGEN_SIGNING_KEY_FILE RUGEN_OFFICIAL_KEY RUGEN_OFFICIAL_URL RUGEN_OFFICIAL_PULL\n\
+              \x20    RUGEN_ADMIN_TOKEN RUGEN_AUTO_BLOCK_LIARS RUGEN_AUTO_BLOCK_DESYNCS RUGEN_AUTO_BLOCK_ANALYSIS\n\
+              \x20    RUGEN_WORKERS RUGEN_RATE_ACCOUNT RUGEN_RATE_IP RUGEN_RATE_ANON RUGEN_RATE_REGISTER RUGEN_RATE_RELAY RUGEN_RATE_ADMIN RUGEN_HIGH_PING_MS\n\
+@@ -634,6 +637,7 @@ fn run(s: Settings) -> Result<(), Box<dyn std::error::Error>> {
+     let mut cfg = api::ApiConfig {
+         name: s.name.clone(),
+         motd: s.motd.clone(),
++        color: s.color.clone(),
+         udp_public: None,
+         data: Some(s.data.clone()),
+         pkg,
+@@ -784,6 +788,7 @@ mod tests {
+             data: PathBuf::new(),
+             name: String::new(),
+             motd: String::new(),
++            color: String::new(),
+         };
+         let bound: SocketAddr = "0.0.0.0:7001".parse().unwrap();
+         assert_eq!(udp_public(&s, bound), "rugen.example.com:7001");

@@ -48,6 +48,7 @@ class HostSession(
     private val tempDir: File,
     private val name: String,
     private val motd: String,
+    private val color: String,
     private val log: (String) -> Unit,
     private val publish: (HostStatus) -> Unit,
 ) {
@@ -95,6 +96,7 @@ class HostSession(
                 "RUGEN_DATA" to dataDir.path,
                 "RUGEN_NAME" to name,
                 "RUGEN_MOTD" to motd,
+                "RUGEN_COLOR" to color,
                 "RUGEN_PKG_MAX_TOTAL" to "1GB",
                 "RUST_LOG" to "info",
             ),

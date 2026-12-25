@@ -37,6 +37,9 @@ As mudanças no servidor ficam em `patches/`:
   lista de contas que pediram).
 - `0003`: opções da sala depois de criada (`POST /room/{código}/options`, só
   para o host; `GET /room/{código}` leva `can_edit`). Valem para a próxima luta.
+- `0004`: cor do servidor (`RUGEN_COLOR`, um dos nomes de `ServerColor.kt`;
+  `/health` leva `color`). O jogo só aceita os nomes que conhece, e o vermelho
+  é do servidor oficial.
 
 ## Limites
 

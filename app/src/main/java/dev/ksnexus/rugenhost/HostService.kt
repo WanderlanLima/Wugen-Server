@@ -53,6 +53,7 @@ class HostService : Service() {
             tempDir = cacheDir,
             name = intent?.getStringExtra(EXTRA_NAME).orEmpty(),
             motd = intent?.getStringExtra(EXTRA_MOTD).orEmpty(),
+            color = intent?.getStringExtra(EXTRA_COLOR).orEmpty(),
             log = HostState::log,
             publish = HostState::publish,
         ).also { it.start() }
@@ -115,10 +116,14 @@ class HostService : Service() {
         private const val ACTION_STOP = "dev.ksnexus.rugenhost.STOP"
         private const val EXTRA_NAME = "name"
         private const val EXTRA_MOTD = "motd"
+        private const val EXTRA_COLOR = "color"
 
-        fun start(context: Context, name: String, motd: String) {
+        fun start(context: Context, name: String, motd: String, color: String) {
             context.startForegroundService(
-                Intent(context, HostService::class.java).putExtra(EXTRA_NAME, name).putExtra(EXTRA_MOTD, motd),
+                Intent(context, HostService::class.java)
+                    .putExtra(EXTRA_NAME, name)
+                    .putExtra(EXTRA_MOTD, motd)
+                    .putExtra(EXTRA_COLOR, color),
             )
         }
 
