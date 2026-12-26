@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the mark of the Strike theme -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp" android:height="16dp"
+    android:viewportWidth="28" android:viewportHeight="16">
+    <path android:fillColor="@color/carmine" android:pathData="M5,0h6l-5,16h-6z" />
+    <path android:fillColor="@color/paper" android:pathData="M13.5,0h6l-5,16h-6z" />
+    <path android:fillColor="@color/blue" android:pathData="M22,0h6l-5,16h-6z" />
+</vector>

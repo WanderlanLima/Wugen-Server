@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <layer-list>
+            <item><shape><solid android:color="@color/field" /></shape></item>
+            <item android:height="3dp" android:gravity="bottom|fill_horizontal">
+                <shape><solid android:color="@color/carmine" /></shape>
+            </item>
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item><shape><solid android:color="@color/field" /></shape></item>
+            <item android:height="1dp" android:gravity="bottom|fill_horizontal">
+                <shape><solid android:color="@color/dim" /></shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

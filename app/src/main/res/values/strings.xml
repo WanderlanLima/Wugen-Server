@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Wugen Server</string>
+    <string name="logo" translatable="false">Wugen</string>
+    <string name="logo_server" translatable="false">SERVER</string>
+    <string name="look_title">Seu servidor</string>
+    <string name="help_title">Ajuda</string>
     <string name="intro">Crie um servidor de Wugen neste celular e convide amigos de qualquer lugar.</string>
     <string name="label_name">Nome do servidor</string>
     <string name="label_motd">Mensagem de boas-vindas</string>
@@ -14,7 +18,7 @@
     <string name="color_pink">rosa</string>
     <string name="color_brown">marrom</string>
     <string name="color_gray">cinza</string>
-    <string name="rules_button">Regras da luta: %1$s</string>
+    <string name="rules_change">Mudar as regras</string>
     <string name="rules_title">Regras da luta</string>
     <string name="rules_intro">Escolha como serão as lutas no seu servidor. Quem entra vê estas regras no jogo, e os dois jogadores lutam com elas.</string>
     <string name="balance_title">Balanceamento</string>
@@ -141,7 +145,9 @@
     <string name="copied">Copiado</string>
     <string name="share_text">Entre no meu servidor de Wugen. Toque no link para jogar:\n%1$s</string>
     <string name="address_note">O endereço muda cada vez que o servidor é iniciado.</string>
-    <string name="counts">Jogadores online: %1$d  ·  Salas: %2$d  ·  Partidas: %3$d</string>
+    <string name="count_online">jogadores</string>
+    <string name="count_rooms">salas</string>
+    <string name="count_matches">partidas</string>
     <string name="status_stopped">Parado</string>
     <string name="status_starting">Iniciando o servidor…</string>
     <string name="status_connecting">Criando o endereço público…</string>

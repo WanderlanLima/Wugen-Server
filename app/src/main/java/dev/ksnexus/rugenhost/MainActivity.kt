@@ -7,8 +7,6 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -92,12 +90,11 @@ class MainActivity : Activity() {
     }
 
     private fun showRules() {
-        findViewById<Button>(R.id.rules).text =
-            getString(R.string.rules_button, FightRules.load(this).title(this))
+        findViewById<TextView>(R.id.rules_now).text = FightRules.load(this).title(this)
     }
 
     private fun swatch(choice: ServerColor) = View(this).apply {
-        val gap = dp(3)
+        val gap = dp(1)
         layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { setMargins(gap, 0, gap, 0) }
         contentDescription = getString(choice.label)
         isFocusable = true
@@ -111,11 +108,7 @@ class MainActivity : Activity() {
         for ((i, each) in ServerColor.entries.withIndex()) {
             val view = colors.getChildAt(i)
             view.isSelected = each == choice
-            view.background = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(Color.BLACK or each.rgb)
-                if (each == choice) setStroke(dp(4), Color.WHITE)
-            }
+            view.background = ColorSlab(each.rgb, each == choice)
         }
     }
 
@@ -132,14 +125,23 @@ class MainActivity : Activity() {
         name.isEnabled = idle
         motd.isEnabled = idle
         findViewById<View>(R.id.rules).isEnabled = idle
-        colors.alpha = if (idle) 1f else 0.5f
         for (i in 0 until colors.childCount) colors.getChildAt(i).isEnabled = idle
         toggle.setText(if (idle) R.string.start else R.string.stop)
+        toggle.setBackgroundResource(if (idle) R.drawable.slab_primary else R.drawable.slab_danger)
         findViewById<TextView>(R.id.status).text = statusText(this, status)
         findViewById<View>(R.id.online).visibility = if (status.url == null) View.GONE else View.VISIBLE
         findViewById<TextView>(R.id.url).text = status.url.orEmpty()
-        findViewById<TextView>(R.id.counts).text =
-            getString(R.string.counts, status.counts.online, status.counts.rooms, status.counts.matches)
+        findViewById<View>(R.id.lamp).background = when (status.phase) {
+            Phase.STOPPED -> Strike.IDLE
+            Phase.ONLINE -> Strike.GOOD
+            Phase.FAILED -> Strike.CARMINE
+            else -> Strike.WAIT
+        }.let { ColorSlab(it, false) }
+        for ((id, n) in listOf(
+            R.id.count_online to status.counts.online,
+            R.id.count_rooms to status.counts.rooms,
+            R.id.count_matches to status.counts.matches,
+        )) findViewById<TextView>(id).text = n.toString()
         showButtons()
     }
 

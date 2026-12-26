@@ -102,6 +102,7 @@ class HostService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(Strike.CARMINE)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(statusText(this, status))
             .setContentIntent(open)

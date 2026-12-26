@@ -2,6 +2,7 @@ package dev.ksnexus.rugenhost
 
 import android.app.Activity
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -53,16 +54,13 @@ class RulesActivity : Activity() {
     }
 
     private fun addRow(list: LinearLayout, rule: FightRule) {
-        val box = CheckBox(this).apply {
+        val box = CheckBox(this, null, 0, R.style.Check).apply {
             setText(rule.label)
-            textSize = 16f
-            // the list is rebuilt from what was saved, not from the views
-            isSaveEnabled = false
             setOnClickListener { change(rules.with(rule, isChecked)) }
         }
-        val note = TextView(this).apply {
+        val note = TextView(this, null, 0, R.style.Note).apply {
             setText(rule.note)
-            setPadding(dp(32), 0, 0, dp(12))
+            setPadding(dp(42), 0, 0, dp(12))
         }
         boxes[rule] = box
         list.addView(box)
@@ -75,37 +73,39 @@ class RulesActivity : Activity() {
             val value = (set.value + by).coerceIn(limit.range.first, limit.range.last)
             change(rules.with(limit, set.copy(value = value)))
         }
-        val box = CheckBox(this).apply {
+        val box = CheckBox(this, null, 0, R.style.Check).apply {
             setText(limit.label)
-            textSize = 16f
-            isSaveEnabled = false
             setOnClickListener { change(rules.with(limit, rules.limit(limit).copy(on = isChecked))) }
         }
-        val note = TextView(this).apply {
+        val note = TextView(this, null, 0, R.style.Note).apply {
             setText(limit.note)
-            setPadding(dp(32), 0, 0, 0)
+            setPadding(dp(42), 0, 0, dp(8))
         }
-        val less = Button(this).apply {
+        val less = Button(this, null, 0, R.style.Slab).apply {
             text = "−"
             contentDescription = getString(R.string.limit_less, getString(limit.label))
             setOnClickListener { step(-limit.step) }
         }
-        val more = Button(this).apply {
+        val more = Button(this, null, 0, R.style.Slab).apply {
             text = "+"
             contentDescription = getString(R.string.limit_more, getString(limit.label))
             setOnClickListener { step(limit.step) }
         }
         val value = TextView(this).apply {
-            textSize = 20f
+            typeface = resources.getFont(R.font.montserrat_black_italic)
+            setTextColor(Strike.PAPER)
+            maxLines = 1
+            // "sem limite" and big letters shrink to fit between the buttons
+            setAutoSizeTextTypeUniformWithConfiguration(10, 22, 1, TypedValue.COMPLEX_UNIT_SP)
             gravity = Gravity.CENTER
         }
         val row = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(32), 0, 0, dp(12))
+            setPadding(dp(16), 0, 0, dp(16))
             val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
-            addView(less, LinearLayout.LayoutParams(dp(64), wrap))
-            addView(value, LinearLayout.LayoutParams(0, wrap, 1f))
-            addView(more, LinearLayout.LayoutParams(dp(64), wrap))
+            addView(less, LinearLayout.LayoutParams(dp(72), wrap))
+            addView(value, LinearLayout.LayoutParams(0, dp(52), 1f))
+            addView(more, LinearLayout.LayoutParams(dp(72), wrap))
         }
         limits[limit] = LimitRow(box, less, value, more)
         list.addView(box)

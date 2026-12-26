@@ -1,13 +1,170 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="accent">#E4572E</color>
-    <style name="AppTheme" parent="android:Theme.Material">
-        <item name="android:colorPrimary">#16181D</item>
-        <item name="android:colorPrimaryDark">#16181D</item>
-        <item name="android:colorAccent">@color/accent</item>
-        <item name="android:windowNoTitle">true</item>
-        <item name="android:windowActionBar">false</item>
-        <item name="android:windowBackground">@color/background</item>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/coal</item>
+        <item name="android:colorPrimaryDark">@color/coal</item>
+        <item name="android:colorAccent">@color/carmine</item>
+        <item name="android:windowBackground">@color/coal</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/coal</item>
+        <item name="android:fontFamily">@font/barlow_semi_condensed</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/soft</item>
+        <item name="android:alertDialogTheme">@style/Dialog</item>
     </style>
-    <color name="background">#16181D</color>
+
+    <style name="Dialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/carmine</item>
+        <item name="android:colorBackground">#1B1B1F</item>
+        <item name="android:windowBackground">@drawable/dialog</item>
+        <item name="android:fontFamily">@font/barlow_semi_condensed</item>
+        <item name="android:windowTitleStyle">@style/DialogTitle</item>
+        <item name="android:buttonBarButtonStyle">@style/DialogButton</item>
+    </style>
+
+    <style name="DialogTitle" parent="android:TextAppearance.Material.DialogWindowTitle">
+        <item name="android:fontFamily">@font/montserrat_black_italic</item>
+        <item name="android:textSize">20sp</item>
+    </style>
+
+    <style name="DialogButton" parent="android:Widget.Material.Button.Borderless.Colored">
+        <item name="android:textColor">#FF6880</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="Title">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">@font/montserrat_black_italic</item>
+        <item name="android:textColor">@color/paper</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:includeFontPadding">false</item>
+        <!-- the hard carmine edge of the game's logo -->
+        <item name="android:shadowColor">@color/carmine</item>
+        <item name="android:shadowDx">7</item>
+        <item name="android:shadowDy">6</item>
+        <item name="android:shadowRadius">0.1</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+
+    <style name="Section">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">32dp</item>
+        <item name="android:layout_marginBottom">12dp</item>
+        <item name="android:drawableStart">@drawable/slashes</item>
+        <item name="android:drawablePadding">10dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:fontFamily">@font/montserrat_black_italic</item>
+        <item name="android:textColor">@color/paper</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:textSize">19sp</item>
+        <item name="android:accessibilityHeading">true</item>
+    </style>
+
+    <style name="Text">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">17sp</item>
+    </style>
+
+    <style name="Note" parent="Text">
+        <item name="android:textColor">@color/soft</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="Panel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/panel</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">16dp</item>
+        <item name="android:paddingBottom">16dp</item>
+    </style>
+
+    <style name="Field" parent="android:Widget.Material.EditText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:background">@drawable/field</item>
+        <item name="android:minHeight">50dp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:textSize">18sp</item>
+    </style>
+
+    <style name="Slab" parent="android:Widget.Material.Button">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/slab_slate</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:fontFamily">@font/barlow_semi_condensed</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.03</item>
+        <item name="android:textColor">@color/on_slab</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <!-- two in a row -->
+    <style name="Slab.Half">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+    </style>
+
+    <style name="Slab.Primary">
+        <item name="android:background">@drawable/slab_primary</item>
+        <item name="android:minHeight">62dp</item>
+        <item name="android:fontFamily">@font/montserrat_black_italic</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textSize">19sp</item>
+    </style>
+
+    <style name="Slab.Danger">
+        <item name="android:background">@drawable/slab_danger</item>
+    </style>
+
+    <style name="Choice" parent="android:Widget.Material.CompoundButton.RadioButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/slab_choice</item>
+        <item name="android:button">@null</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:paddingStart">24dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:saveEnabled">false</item>
+        <item name="android:fontFamily">@font/montserrat_black_italic</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:textColor">@color/paper</item>
+        <item name="android:textSize">17sp</item>
+    </style>
+
+    <style name="ChoiceNote" parent="Note">
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:layout_marginBottom">14dp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">8dp</item>
+    </style>
+
+    <style name="Check" parent="android:Widget.Material.CompoundButton.CheckBox">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:button">@drawable/slab_mark</item>
+        <item name="android:background">@null</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:saveEnabled">false</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">18sp</item>
+    </style>
 </resources>

@@ -2,6 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@drawable/beam"
     android:fillViewport="true"
     android:fitsSystemWindows="true">
 
@@ -9,225 +10,159 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="24dp">
+        android:padding="20dp">
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textSize="28sp"
-            android:textStyle="bold"
-            android:text="@string/rules_title" />
+            style="@style/Title"
+            android:text="@string/rules_title"
+            android:textSize="32sp" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:textSize="16sp"
+            style="@style/Text"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="48dp"
             android:text="@string/rules_intro" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:textSize="20sp"
-            android:textStyle="bold"
+            style="@style/Section"
             android:text="@string/balance_title" />
 
         <RadioButton
+            style="@style/Choice"
             android:id="@+id/balance_free"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:saveEnabled="false"
-            android:text="@string/balance_free"
-            android:textSize="18sp" />
+            android:text="@string/balance_free" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="32dp"
-            android:paddingEnd="0dp"
+            style="@style/ChoiceNote"
             android:text="@string/balance_free_note" />
 
         <RadioButton
+            style="@style/Choice"
             android:id="@+id/balance_official"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:saveEnabled="false"
-            android:text="@string/balance_official"
-            android:textSize="18sp" />
+            android:text="@string/balance_official" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="32dp"
-            android:paddingEnd="0dp"
+            style="@style/ChoiceNote"
             android:text="@string/balance_official_note" />
 
         <RadioButton
+            style="@style/Choice"
             android:id="@+id/balance_balanced"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:saveEnabled="false"
-            android:text="@string/balance_balanced"
-            android:textSize="18sp" />
+            android:text="@string/balance_balanced" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="32dp"
-            android:paddingEnd="0dp"
+            style="@style/ChoiceNote"
             android:text="@string/balance_balanced_note" />
 
         <LinearLayout
+            style="@style/Panel"
             android:id="@+id/limits"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="vertical"
-            android:paddingStart="32dp"
-            android:paddingEnd="0dp">
+            android:layout_marginBottom="14dp">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="18sp"
-                android:textStyle="bold"
-                android:text="@string/limits_title" />
+                android:fontFamily="@font/montserrat_black_italic"
+                android:text="@string/limits_title"
+                android:textColor="@color/paper"
+                android:textSize="17sp" />
 
             <LinearLayout
                 android:id="@+id/limit_list"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical" />
+                android:layout_height="wrap_content" />
 
             <Button
+                style="@style/Slab"
                 android:id="@+id/limits_usual"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
                 android:text="@string/limits_usual" />
         </LinearLayout>
 
-        <CheckBox
-            android:id="@+id/any_fighter"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:saveEnabled="false"
-            android:text="@string/any_fighter"
-            android:textSize="18sp" />
+        <LinearLayout
+            style="@style/Panel">
+
+            <CheckBox
+                style="@style/Check"
+                android:id="@+id/any_fighter"
+                android:text="@string/any_fighter" />
+
+            <TextView
+                style="@style/Note"
+                android:paddingStart="42dp"
+                android:paddingEnd="0dp"
+                android:text="@string/any_fighter_note" />
+        </LinearLayout>
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="32dp"
-            android:paddingEnd="0dp"
-            android:text="@string/any_fighter_note" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:textSize="20sp"
-            android:textStyle="bold"
+            style="@style/Section"
             android:text="@string/mechanics_title" />
 
         <RadioButton
+            style="@style/Choice"
             android:id="@+id/mode_official"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:saveEnabled="false"
-            android:text="@string/rules_official"
-            android:textSize="18sp" />
+            android:text="@string/rules_official" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="32dp"
-            android:paddingEnd="0dp"
+            style="@style/ChoiceNote"
             android:text="@string/rules_official_note" />
 
         <RadioButton
+            style="@style/Choice"
             android:id="@+id/mode_offline"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:saveEnabled="false"
-            android:text="@string/rules_offline"
-            android:textSize="18sp" />
+            android:text="@string/rules_offline" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="32dp"
-            android:paddingEnd="0dp"
+            style="@style/ChoiceNote"
             android:text="@string/rules_offline_note" />
 
         <RadioButton
+            style="@style/Choice"
             android:id="@+id/mode_custom"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:saveEnabled="false"
-            android:text="@string/rules_custom"
-            android:textSize="18sp" />
+            android:text="@string/rules_custom" />
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="32dp"
-            android:paddingEnd="0dp"
+            style="@style/ChoiceNote"
             android:text="@string/rules_custom_note" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/rules_version" />
-
         <LinearLayout
-            android:id="@+id/custom"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:orientation="vertical">
+            style="@style/Panel"
+            android:id="@+id/custom">
 
             <LinearLayout
+                android:baselineAligned="false"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">
 
                 <Button
+                    style="@style/Slab.Half"
                     android:id="@+id/all"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:text="@string/rules_all" />
 
                 <Button
+                    style="@style/Slab.Half"
                     android:id="@+id/none"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:text="@string/rules_none" />
             </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/list"
+                android:layout_marginTop="12dp"
+                android:orientation="vertical"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="vertical" />
+                android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <Button
-            android:id="@+id/done"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
+        <TextView
+            style="@style/Note"
             android:layout_marginTop="16dp"
-            android:backgroundTint="@color/accent"
+            android:text="@string/rules_version" />
+
+        <Button
+            style="@style/Slab.Primary"
+            android:id="@+id/done"
+            android:layout_marginTop="16dp"
             android:text="@string/rules_done" />
     </LinearLayout>
 </ScrollView>

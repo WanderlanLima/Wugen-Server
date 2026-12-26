@@ -2,6 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@drawable/beam"
     android:fillViewport="true"
     android:fitsSystemWindows="true">
 
@@ -9,213 +10,326 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="24dp">
+        android:padding="20dp">
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textSize="28sp"
-            android:textStyle="bold" />
+            style="@style/Title"
+            android:text="@string/logo"
+            android:textSize="46sp" />
 
         <TextView
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:background="@drawable/slab_primary"
+            android:fontFamily="@font/montserrat_black_italic"
+            android:letterSpacing="0.12"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:text="@string/logo_server"
+            android:textColor="@color/paper"
+            android:textSize="17sp" />
+
+        <TextView
+            style="@style/Text"
+            android:layout_marginTop="14dp"
             android:text="@string/intro"
-            android:textSize="16sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:labelFor="@+id/name"
-            android:text="@string/label_name" />
-
-        <EditText
-            android:id="@id/name"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:inputType="textCapSentences"
-            android:maxLength="40" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:labelFor="@+id/motd"
-            android:text="@string/label_motd" />
-
-        <EditText
-            android:id="@id/motd"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:inputType="textCapSentences"
-            android:maxLength="120" />
-
-        <TextView
-            android:id="@+id/color_name"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp" />
+            android:layout_marginEnd="48dp" />
 
         <LinearLayout
-            android:id="@+id/colors"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal" />
+            style="@style/Panel"
+            android:layout_marginTop="22dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/color_note" />
+            <LinearLayout
+                android:gravity="center_vertical"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
-        <Button
-            android:id="@+id/rules"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" />
+                <View
+                    android:id="@+id/lamp"
+                    android:layout_width="26dp"
+                    android:layout_height="18dp"
+                    android:importantForAccessibility="no" />
 
-        <Button
-            android:id="@+id/toggle"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:layout_marginTop="16dp"
-            android:backgroundTint="@color/accent"
-            android:text="@string/start" />
+                <TextView
+                    android:id="@+id/status"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="12dp"
+                    android:accessibilityLiveRegion="polite"
+                    android:textColor="@color/paper"
+                    android:textSize="21sp" />
+            </LinearLayout>
 
-        <TextView
-            android:id="@+id/status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:textSize="18sp" />
+            <Button
+                style="@style/Slab.Primary"
+                android:id="@+id/toggle"
+                android:layout_marginTop="14dp"
+                android:text="@string/start" />
+        </LinearLayout>
 
         <LinearLayout
+            style="@style/Panel"
             android:id="@+id/online"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
+            android:layout_marginTop="12dp"
             android:visibility="gone">
 
             <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                style="@style/Note"
                 android:text="@string/address" />
 
             <TextView
+                style="@style/Text"
                 android:id="@+id/url"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:textIsSelectable="true"
-                android:textSize="18sp"
-                android:textStyle="bold" />
+                android:textSize="19sp" />
 
             <Button
+                style="@style/Slab.Primary"
                 android:id="@+id/play"
-                android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="8dp"
-                android:backgroundTint="@color/accent"
+                android:layout_marginTop="12dp"
                 android:text="@string/play" />
 
             <LinearLayout
+                android:layout_marginTop="10dp"
+                android:baselineAligned="false"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp">
+                android:layout_height="wrap_content">
 
                 <Button
+                    style="@style/Slab.Half"
                     android:id="@+id/copy"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:text="@string/copy" />
 
                 <Button
+                    style="@style/Slab.Half"
                     android:id="@+id/share"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:text="@string/share" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/counts"
+            <LinearLayout
+                android:layout_marginTop="14dp"
+                android:baselineAligned="false"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:textSize="16sp" />
+                android:layout_height="wrap_content">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@color/field"
+                    android:orientation="vertical"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:layout_marginEnd="4dp"
+                    android:layout_marginStart="4dp">
+
+                    <TextView
+                        android:id="@+id/count_online"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/montserrat_black_italic"
+                        android:gravity="center"
+                        android:textColor="@color/paper"
+                        android:textSize="26sp" />
+
+                    <TextView
+                        style="@style/Note"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:textSize="13sp"
+                        android:text="@string/count_online" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@color/field"
+                    android:orientation="vertical"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:layout_marginEnd="4dp"
+                    android:layout_marginStart="4dp">
+
+                    <TextView
+                        android:id="@+id/count_rooms"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/montserrat_black_italic"
+                        android:gravity="center"
+                        android:textColor="@color/paper"
+                        android:textSize="26sp" />
+
+                    <TextView
+                        style="@style/Note"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:textSize="13sp"
+                        android:text="@string/count_rooms" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@color/field"
+                    android:orientation="vertical"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:layout_marginEnd="4dp"
+                    android:layout_marginStart="4dp">
+
+                    <TextView
+                        android:id="@+id/count_matches"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/montserrat_black_italic"
+                        android:gravity="center"
+                        android:textColor="@color/paper"
+                        android:textSize="26sp" />
+
+                    <TextView
+                        style="@style/Note"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:textSize="13sp"
+                        android:text="@string/count_matches" />
+                </LinearLayout>
+            </LinearLayout>
 
             <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                style="@style/Note"
+                android:layout_marginTop="12dp"
                 android:text="@string/address_note" />
         </LinearLayout>
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:text="@string/data_title"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            style="@style/Section"
+            android:text="@string/look_title" />
+
+        <LinearLayout
+            style="@style/Panel">
+
+            <TextView
+                style="@style/Note"
+                android:labelFor="@+id/name"
+                android:text="@string/label_name" />
+
+            <EditText
+                style="@style/Field"
+                android:id="@id/name"
+                android:inputType="textCapSentences"
+                android:maxLength="40" />
+
+            <TextView
+                style="@style/Note"
+                android:layout_marginTop="14dp"
+                android:labelFor="@+id/motd"
+                android:text="@string/label_motd" />
+
+            <EditText
+                style="@style/Field"
+                android:id="@id/motd"
+                android:inputType="textCapSentences"
+                android:maxLength="120" />
+
+            <TextView
+                style="@style/Note"
+                android:id="@+id/color_name"
+                android:layout_marginTop="14dp" />
+
+            <LinearLayout
+                android:id="@+id/colors"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                style="@style/Note"
+                android:layout_marginTop="8dp"
+                android:text="@string/color_note" />
+        </LinearLayout>
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/data_note" />
+            style="@style/Section"
+            android:text="@string/rules_title" />
 
-        <Button
-            android:id="@+id/backup"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/backup" />
+        <LinearLayout
+            style="@style/Panel">
 
-        <Button
-            android:id="@+id/restore"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/restore" />
+            <TextView
+                style="@style/Text"
+                android:id="@+id/rules_now" />
 
-        <Button
-            android:id="@+id/delete"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/delete" />
+            <Button
+                style="@style/Slab"
+                android:id="@+id/rules"
+                android:layout_marginTop="12dp"
+                android:text="@string/rules_change" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/data_stop"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/data_stop"
-            android:visibility="gone" />
+            style="@style/Section"
+            android:text="@string/data_title" />
+
+        <LinearLayout
+            style="@style/Panel">
+
+            <TextView
+                style="@style/Note"
+                android:text="@string/data_note" />
+
+            <Button
+                style="@style/Slab"
+                android:id="@+id/backup"
+                android:layout_marginTop="12dp"
+                android:text="@string/backup" />
+
+            <Button
+                style="@style/Slab"
+                android:id="@+id/restore"
+                android:layout_marginTop="10dp"
+                android:text="@string/restore" />
+
+            <Button
+                style="@style/Slab.Danger"
+                android:id="@+id/delete"
+                android:layout_marginTop="10dp"
+                android:text="@string/delete" />
+
+            <TextView
+                style="@style/Note"
+                android:id="@+id/data_stop"
+                android:layout_marginTop="10dp"
+                android:text="@string/data_stop"
+                android:visibility="gone" />
+
+            <TextView
+                style="@style/Text"
+                android:id="@+id/data_busy"
+                android:layout_marginTop="10dp"
+                android:text="@string/data_busy"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/data_busy"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/data_busy"
-            android:textSize="16sp"
-            android:visibility="gone" />
+            style="@style/Section"
+            android:text="@string/help_title" />
 
         <Button
+            style="@style/Slab"
             android:id="@+id/battery"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
             android:text="@string/battery" />
 
         <Button
+            style="@style/Slab"
             android:id="@+id/copy_log"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
             android:text="@string/copy_log" />
     </LinearLayout>
 </ScrollView>

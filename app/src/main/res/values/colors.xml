@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the Strike theme's; `Strike.kt` has the ones it paints with -->
+<resources>
+    <color name="coal">#0D0D0F</color>
+    <color name="panel">#E6161619</color>
+    <color name="field">#F01F1F23</color>
+    <color name="carmine">#ED1740</color>
+    <color name="blue">#2654FF</color>
+    <color name="paper">#FFFFFF</color>
+    <color name="text">#F2F0F7</color>
+    <color name="soft">#C0BBCD</color>
+    <color name="dim">#96919F</color>
+</resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a quiet ground for what is read or typed, with a carmine edge -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><solid android:color="@color/panel" /></shape></item>
+    <item android:width="3dp" android:gravity="start|fill_vertical">
+        <shape><solid android:color="@color/carmine" /></shape>
+    </item>
+</layer-list>
