@@ -54,14 +54,58 @@ enum class RulesMode(val label: Int) {
     CUSTOM(R.string.rules_custom),
 }
 
+/** How fighters come to a fight, by the names the game knows (`fightrules.rs`). */
+enum class Balance(val id: String, val label: Int) {
+    /** As their authors made them; the analysis blocks nobody. */
+    FREE("free", R.string.balance_free),
+
+    /** The official server's limits: what they block plays as an adjusted copy. */
+    OFFICIAL("official", R.string.balance_official),
+
+    /** Every fighter as a copy cut down to common limits. */
+    BALANCED("balanced", R.string.balance_balanced),
+}
+
 /**
- * What the host chose; the list is kept while another mode is on. [balanced]:
- * the game brings each fighter as a copy cut down to common limits.
+ * A limit of the balanced copies. The game takes `hit_300`, or `hit_off`; one
+ * at its [usual] value is not sent. [range] is what the game accepts.
  */
+enum class Limit(
+    val label: Int,
+    val note: Int,
+    val usual: Int,
+    val range: IntRange,
+    val step: Int,
+) {
+    HIT(R.string.limit_hit, R.string.limit_hit_note, 350, 100..1000, 50),
+    COMBO(R.string.limit_combo, R.string.limit_combo_note, 250, 100..1000, 50),
+    SCENE(R.string.limit_scene, R.string.limit_scene_note, 450, 150..1000, 50),
+
+    /** In ticks, 60 a second. */
+    STOP(R.string.limit_stop, R.string.limit_stop_note, 180, 30..900, 30);
+
+    val id = name.lowercase()
+
+    fun shown(context: Context, value: Int): String =
+        if (this == STOP) {
+            context.getString(R.string.limit_seconds, (value / 60.0).toString().removeSuffix(".0").replace('.', ','))
+        } else {
+            value.toString()
+        }
+}
+
+/** A limit as the host left it. The value stays while it is [on] or not. */
+data class LimitSet(val value: Int, val on: Boolean = true)
+
+/** What the host chose; the list is kept while another mode is on. */
 data class FightRules(
     val mode: RulesMode,
     val custom: Set<FightRule>,
-    val balanced: Boolean = false,
+    val balance: Balance = Balance.FREE,
+    /** Fighters that are not of the game's catalogue may play too. */
+    val anyFighter: Boolean = true,
+    /** Only those the host changed. */
+    val limits: Map<Limit, LimitSet> = emptyMap(),
 ) {
     /** The mechanics to play with; none: the official rules. */
     val active: Set<FightRule>
@@ -73,7 +117,16 @@ data class FightRules(
 
     /** As `RUGEN_FIGHT_RULES` takes them. */
     val names: String
-        get() = (active.map { it.id } + listOfNotNull(BALANCED.takeIf { balanced })).joinToString(",")
+        get() = (active.map { it.id } + balance.id + fighters(balance == Balance.BALANCED)).joinToString(",")
+
+    fun limit(l: Limit) = limits[l] ?: LimitSet(l.usual)
+
+    fun with(l: Limit, set: LimitSet) =
+        copy(limits = if (set == LimitSet(l.usual)) limits - l else limits + (l to set))
+
+    private fun fighters(withLimits: Boolean): List<String> =
+        listOfNotNull(CATALOG.takeIf { !anyFighter }) +
+            limits.filter { withLimits }.map { (l, set) -> l.id + "_" + if (set.on) set.value else "off" }
 
     fun with(rule: FightRule, on: Boolean): FightRules {
         val next = custom.toMutableSet()
@@ -90,22 +143,36 @@ data class FightRules(
         } else {
             context.getString(mode.label)
         }
-        return if (balanced) context.getString(R.string.rules_with_balance, rules) else rules
+        val text = context.getString(R.string.rules_with_balance, context.getString(balance.label), rules)
+        return if (anyFighter) text else context.getString(R.string.rules_with_catalog, text)
     }
 
     /**
      * One line for the settings and for a backup: `custom:parry,fury`, with
-     * `balanced` at the end of the list (an older app passes over it).
+     * [balance] and the rest about the fighters at the end of the list (an
+     * older app passes over them). A limit that is off keeps its value too:
+     * `hit_300,hit_off`.
      */
     fun write() = mode.name.lowercase() + ":" +
-        (custom.map { it.id } + listOfNotNull(BALANCED.takeIf { balanced })).joinToString(",")
+        (custom.map { it.id } + balance.id + listOfNotNull(CATALOG.takeIf { !anyFighter }) +
+            limits.flatMap { (l, set) -> listOfNotNull("${l.id}_${set.value}", "${l.id}_off".takeIf { !set.on }) })
+            .joinToString(",")
 
     fun save(context: Context) {
         prefs(context).edit().putString("rules", write()).apply()
     }
 
     companion object {
-        private const val BALANCED = "balanced"
+        private const val CATALOG = "catalog"
+
+        private fun limitsIn(ids: List<String>): Map<Limit, LimitSet> =
+            Limit.entries.mapNotNull { l ->
+                val value = ids.firstNotNullOfOrNull { id ->
+                    id.takeIf { it.startsWith(l.id + "_") }?.substringAfter("_")?.toIntOrNull()?.takeIf { it in l.range }
+                 }
+                val set = LimitSet(value ?: l.usual, "${l.id}_off" !in ids)
+                (l to set).takeIf { set != LimitSet(l.usual) }
+            }.toMap()
 
         fun read(text: String?): FightRules {
             val (mode, list) = (text ?: "").split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
@@ -113,7 +180,10 @@ data class FightRules(
             return FightRules(
                 RulesMode.entries.find { it.name.lowercase() == mode } ?: RulesMode.OFFICIAL,
                 FightRule.entries.filter { it.id in ids }.toSet(),
-                BALANCED in ids,
+                // none: written by an older app, where it meant the originals
+                Balance.entries.find { it.id in ids } ?: Balance.FREE,
+                CATALOG !in ids,
+                limitsIn(ids),
             )
         }
 

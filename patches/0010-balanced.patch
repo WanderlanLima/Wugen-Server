@@ -1,41 +1,66 @@
 diff --git a/src/api.rs b/src/api.rs
-index 1b37bf3..8c38f01 100644
+index 1b37bf3..fefb94c 100644
 --- a/src/api.rs
 +++ b/src/api.rs
-@@ -587,6 +587,8 @@ fn ticket(r: &Running, slot: usize, udp: &Option<String>) -> SessionTicket {
+@@ -546,7 +546,8 @@ pub fn fight_rules(list: &str) -> Vec<String> {
+         .split(',')
+         .map(str::trim)
+         .filter(|n| (1..=24).contains(&n.len()))
+-        .filter(|n| n.bytes().all(|c| c.is_ascii_lowercase() || c == b'_'))
++        .filter(|n| n.as_bytes()[0].is_ascii_lowercase())
++        .filter(|n| (n.bytes()).all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_')))
+         .map(str::to_string)
+         .collect();
+     out.sort();
+@@ -587,6 +588,8 @@ fn ticket(r: &Running, slot: usize, udp: &Option<String>) -> SessionTicket {
  
  impl Api {
      pub fn new(store: Store, mut cfg: ApiConfig, relay: Arc<Relay>) -> Arc<Self> {
 +        // (a fight rule by name, but the one that changes how fighters are judged)
-+        cfg.truth.balanced = cfg.fight_rules.iter().any(|r| r == "balanced");
++        cfg.truth.lenient = (cfg.fight_rules.iter()).any(|r| r == "balanced" || r == "free");
          let truth = Truth::new(
              std::mem::take(&mut cfg.truth),
              &cfg.name,
-@@ -3189,7 +3191,9 @@ impl Api {
+@@ -3189,7 +3192,9 @@ impl Api {
                  let n = db(s.desyncs_for(fp))?;
                  (n >= rules.desyncs).then(|| format!("auto: desynced in {n} matches"))
              }
 -            AutoCause::Analysis(detail) if rules.analysis => Some(format!("auto: {detail}")),
-+            AutoCause::Analysis(detail) if rules.analysis && !self.truth.cfg.balanced => {
++            AutoCause::Analysis(detail) if rules.analysis && !self.truth.cfg.lenient => {
 +                Some(format!("auto: {detail}"))
 +            }
              _ => None,
          };
          if let Some(r) = reason {
-@@ -4517,6 +4521,46 @@ pub(crate) mod tests {
+@@ -4302,7 +4307,7 @@ pub(crate) mod tests {
+     #[test]
+     fn fight_rules_are_told_and_asked_for() {
+         assert_eq!(
+-            fight_rules(" parry,fury,,parry,NO,no-dash, clash"),
++            fight_rules(" parry,fury,,parry,NO,no-dash,1st, clash"),
+             ["clash", "fury", "parry"]
+         );
+         let plain = api();
+@@ -4517,6 +4522,58 @@ pub(crate) mod tests {
          );
      }
  
 +    /// Balanced: the games bring copies within its limits and check each
-+    /// other's, so the analysis blocks nobody; the operator still does.
++    /// other's. Free: the originals play. The analysis blocks nobody in
++    /// either, nor does what it blocked before; the operator still does.
 +    #[test]
-+    fn a_balanced_server_leaves_the_analysis_to_the_games() {
-+        let root = tmp("balanced");
++    fn balanced_and_free_servers_block_nobody_by_analysis() {
++        let root = tmp("lenient");
 +        let stop = "[Statedef -2]\n[State -2, stop]\ntype = Pause\ntrigger1 = Var(1)\ntime = 999999\nmovetime = 999999\n";
 +        let copy = declare(&tiny_char(&root.join("copy"), "Copy", stop), Kind::Char);
 +        let fair = declare(&tiny_char(&root.join("fair"), "Fair", ""), Kind::Char);
 +        let stage = declare(&tiny_stage(&root.join("s")), Kind::Stage);
-+        for (rules, kind) in [("parry", "blocked"), ("balanced,parry", "fair")] {
++        for (rules, kind) in [
++            ("parry", "blocked"),
++            ("official", "blocked"),
++            ("balanced,parry", "fair"),
++            ("free", "fair"),
++        ] {
 +            let api = Api::new(
 +                Store::open(None).unwrap(),
 +                ApiConfig {
@@ -62,6 +87,12 @@ index 1b37bf3..8c38f01 100644
 +            );
 +            let blocked = api.store.blocked(&copy.0.fingerprint).unwrap().is_some();
 +            assert_eq!(blocked, kind == "blocked");
++            let fp = &copy.0.fingerprint;
++            let why = || api.truth.block_reason(&api.store, fp);
++            api.store.auto_block(fp, "auto: long_pause").unwrap();
++            assert_eq!(why().is_some(), kind == "blocked", "{rules}");
++            api.store.block(fp, "not here", "operator").unwrap();
++            assert!(why().is_some(), "{rules}");
 +        }
 +        let _ = std::fs::remove_dir_all(root);
 +    }
@@ -70,7 +101,7 @@ index 1b37bf3..8c38f01 100644
      fn blocked_and_unbalanced_rules() {
          let root = tmp("rules");
 diff --git a/src/matchup.rs b/src/matchup.rs
-index 4100d92..70726df 100644
+index 4100d92..be0931c 100644
 --- a/src/matchup.rs
 +++ b/src/matchup.rs
 @@ -295,11 +295,16 @@ impl Matchup {
@@ -83,7 +114,7 @@ index 4100d92..70726df 100644
              self.signed = None;
              return;
          };
-+        if truth.cfg.balanced {
++        if truth.cfg.lenient {
 +            for f in a.flags.iter_mut().chain(&mut b.flags) {
 +                f.severity = rugen_proto::Severity::Warn;
 +            }
@@ -92,25 +123,51 @@ index 4100d92..70726df 100644
              self.fighter(i)
                  .and_then(|d| truth.rating(store, &d.fingerprint))
 diff --git a/src/truth.rs b/src/truth.rs
-index 5d7bc23..625ac41 100644
+index 5d7bc23..77abc8e 100644
 --- a/src/truth.rs
 +++ b/src/truth.rs
-@@ -62,6 +62,10 @@ pub struct TruthConfig {
+@@ -62,6 +62,11 @@ pub struct TruthConfig {
      /// `RUGEN_ADMIN_TOKEN`: enables the admin API.
      pub admin_token: Option<String>,
      pub auto: AutoBlock,
-+    /// This server plays balanced (`balanced` among its fight rules): the
-+    /// games bring copies cut down to its limits and check each other's, so
-+    /// what the analysis blocks is no block here. The blocklists stay.
-+    pub balanced: bool,
++    /// What the analysis blocks is no block here: this server plays balanced
++    /// (`balanced` among its fight rules: the games bring copies cut down to
++    /// its limits and check each other's) or with the originals (`free`).
++    /// Its own blocklist stays.
++    pub lenient: bool,
  }
  
  impl Default for TruthConfig {
-@@ -73,6 +77,7 @@ impl Default for TruthConfig {
+@@ -73,6 +78,7 @@ impl Default for TruthConfig {
              pull_secs: 900,
              admin_token: None,
              auto: AutoBlock::default(),
-+            balanced: false,
++            lenient: false,
          }
      }
  }
+@@ -334,7 +340,14 @@ impl Truth {
+     /// Why `fp` may not be played here: this server's blocklist (which is
+     /// the official one on the official server), then the official feed.
+     pub fn block_reason(&self, store: &Store, fp: &str) -> Option<String> {
+-        if let Ok(Some(b)) = store.blocked(fp) {
++        // blocked by the analysis while the server had other rules
++        let past = |b: &rugen_proto::BlockEntry| {
++            self.cfg.lenient
++                && b.source == "auto"
++                && !b.reason.starts_with("auto: desynced in ")
++                && !b.reason.ends_with(" players declared a false profile")
++        };
++        if let Some(b) = store.blocked(fp).ok().flatten().filter(|b| !past(b)) {
+             let by = if self.is_official() {
+                 "blocked by the official server"
+             } else {
+@@ -342,7 +355,7 @@ impl Truth {
+             };
+             return Some(format!("{by} ({})", b.reason));
+         }
+-        let feed = self.official_feed()?;
++        let feed = self.official_feed().filter(|_| !self.cfg.lenient)?;
+         let b = feed.blocked(fp)?;
+         Some(format!("blocked by the official server ({})", b.reason))
+     }

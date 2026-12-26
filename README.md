@@ -59,9 +59,16 @@ As mudanças no servidor ficam em `patches/`:
   diferentes não começam a luta, e quem assiste usa as mesmas.
 - `0009`: desistir da revanche (`POST /room/{código}/rematch` com `on: false`;
   `GET /room/{código}` leva `can_unask: true`);
-- `0010`: com `balanced` entre as regras da luta (Balanceamento: Equilibrado), a
-  análise do servidor não bloqueia lutadores: o jogo leva cópias ajustadas e cada
-  jogo confere a do adversário. As listas de bloqueio continuam.
+- `0010`: com `balanced` (Equilibrado) ou `free` (Livre) entre as regras da luta,
+  o que a análise acha forte demais não bloqueia ninguém, nem o que ela bloqueou
+  antes, nem a lista do servidor oficial. O que o dono do servidor bloqueia
+  continua bloqueado, e também quem é barrado por perfil falso ou por luta fora de
+  sincronia. Com `official` (Oficial) a análise vale como no servidor oficial, e o
+  jogo leva a cópia ajustada de quem seria bloqueado.
+  As regras também aceitam números no nome: os limites do Equilibrado que o dono
+  mudou (`hit_300`, `combo_400`, `scene_600`, `stop_60`, ou `_off`; o que está no
+  padrão não é enviado) e `catalog` (só lutadores do catálogo). Quem confere os
+  dois são os jogos, não o servidor.
 
 ## Endereço novo a cada início
 

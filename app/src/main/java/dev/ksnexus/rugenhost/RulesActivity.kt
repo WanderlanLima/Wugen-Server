@@ -2,6 +2,7 @@ package dev.ksnexus.rugenhost
 
 import android.app.Activity
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
@@ -13,9 +14,12 @@ import android.widget.TextView
 class RulesActivity : Activity() {
     private lateinit var rules: FightRules
     private lateinit var modes: Map<RulesMode, RadioButton>
-    private lateinit var loose: RadioButton
-    private lateinit var balanced: RadioButton
+    private lateinit var balances: Map<Balance, RadioButton>
+    private lateinit var anyFighter: CheckBox
     private val boxes = mutableMapOf<FightRule, CheckBox>()
+    private val limits = mutableMapOf<Limit, LimitRow>()
+
+    private class LimitRow(val box: CheckBox, val less: Button, val value: TextView, val more: Button)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,10 +31,17 @@ class RulesActivity : Activity() {
             RulesMode.CUSTOM to findViewById<RadioButton>(R.id.mode_custom),
         )
         for ((mode, button) in modes) button.setOnClickListener { change(rules.copy(mode = mode)) }
-        loose = findViewById(R.id.balance_loose)
-        balanced = findViewById(R.id.balance_balanced)
-        loose.setOnClickListener { change(rules.copy(balanced = false)) }
-        balanced.setOnClickListener { change(rules.copy(balanced = true)) }
+        balances = mapOf(
+            Balance.FREE to findViewById<RadioButton>(R.id.balance_free),
+            Balance.OFFICIAL to findViewById<RadioButton>(R.id.balance_official),
+            Balance.BALANCED to findViewById<RadioButton>(R.id.balance_balanced),
+        )
+        for ((balance, button) in balances) button.setOnClickListener { change(rules.copy(balance = balance)) }
+        anyFighter = findViewById(R.id.any_fighter)
+        anyFighter.setOnClickListener { change(rules.copy(anyFighter = anyFighter.isChecked)) }
+        val limitList = findViewById<LinearLayout>(R.id.limit_list)
+        for (limit in Limit.entries) addLimit(limitList, limit)
+        findViewById<Button>(R.id.limits_usual).setOnClickListener { change(rules.copy(limits = emptyMap())) }
         val list = findViewById<LinearLayout>(R.id.list)
         for (rule in FightRule.entries) addRow(list, rule)
         findViewById<Button>(R.id.all).setOnClickListener {
@@ -58,6 +69,50 @@ class RulesActivity : Activity() {
         list.addView(note)
     }
 
+    private fun addLimit(list: LinearLayout, limit: Limit) {
+        fun step(by: Int) {
+            val set = rules.limit(limit)
+            val value = (set.value + by).coerceIn(limit.range.first, limit.range.last)
+            change(rules.with(limit, set.copy(value = value)))
+        }
+        val box = CheckBox(this).apply {
+            setText(limit.label)
+            textSize = 16f
+            isSaveEnabled = false
+            setOnClickListener { change(rules.with(limit, rules.limit(limit).copy(on = isChecked))) }
+        }
+        val note = TextView(this).apply {
+            setText(limit.note)
+            setPadding(dp(32), 0, 0, 0)
+        }
+        val less = Button(this).apply {
+            text = "−"
+            contentDescription = getString(R.string.limit_less, getString(limit.label))
+            setOnClickListener { step(-limit.step) }
+        }
+        val more = Button(this).apply {
+            text = "+"
+            contentDescription = getString(R.string.limit_more, getString(limit.label))
+            setOnClickListener { step(limit.step) }
+        }
+        val value = TextView(this).apply {
+            textSize = 20f
+            gravity = Gravity.CENTER
+        }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(32), 0, 0, dp(12))
+            val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+            addView(less, LinearLayout.LayoutParams(dp(64), wrap))
+            addView(value, LinearLayout.LayoutParams(0, wrap, 1f))
+            addView(more, LinearLayout.LayoutParams(dp(64), wrap))
+        }
+        limits[limit] = LimitRow(box, less, value, more)
+        list.addView(box)
+        list.addView(note)
+        list.addView(row)
+    }
+
     private fun change(next: FightRules) {
         rules = next
         rules.save(this)
@@ -66,8 +121,17 @@ class RulesActivity : Activity() {
 
     private fun show() {
         for ((mode, button) in modes) button.isChecked = mode == rules.mode
-        loose.isChecked = !rules.balanced
-        balanced.isChecked = rules.balanced
+        for ((balance, button) in balances) button.isChecked = balance == rules.balance
+        anyFighter.isChecked = rules.anyFighter
+        for ((limit, row) in limits) {
+            val set = rules.limit(limit)
+            row.box.isChecked = set.on
+            row.value.text = if (set.on) limit.shown(this, set.value) else getString(R.string.limit_none)
+            row.less.isEnabled = set.on && set.value > limit.range.first
+            row.more.isEnabled = set.on && set.value < limit.range.last
+        }
+        findViewById<View>(R.id.limits).visibility =
+            if (rules.balance == Balance.BALANCED) View.VISIBLE else View.GONE
         for ((rule, box) in boxes) box.isChecked = rule in rules.custom
         findViewById<View>(R.id.custom).visibility =
             if (rules.mode == RulesMode.CUSTOM) View.VISIBLE else View.GONE

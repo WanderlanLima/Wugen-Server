@@ -34,12 +34,12 @@
             android:text="@string/balance_title" />
 
         <RadioButton
-            android:id="@+id/balance_loose"
+            android:id="@+id/balance_free"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:saveEnabled="false"
-            android:text="@string/balance_loose"
+            android:text="@string/balance_free"
             android:textSize="18sp" />
 
         <TextView
@@ -47,7 +47,23 @@
             android:layout_height="wrap_content"
             android:paddingStart="32dp"
             android:paddingEnd="0dp"
-            android:text="@string/balance_loose_note" />
+            android:text="@string/balance_free_note" />
+
+        <RadioButton
+            android:id="@+id/balance_official"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:saveEnabled="false"
+            android:text="@string/balance_official"
+            android:textSize="18sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="32dp"
+            android:paddingEnd="0dp"
+            android:text="@string/balance_official_note" />
 
         <RadioButton
             android:id="@+id/balance_balanced"
@@ -64,6 +80,51 @@
             android:paddingStart="32dp"
             android:paddingEnd="0dp"
             android:text="@string/balance_balanced_note" />
+
+        <LinearLayout
+            android:id="@+id/limits"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical"
+            android:paddingStart="32dp"
+            android:paddingEnd="0dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:text="@string/limits_title" />
+
+            <LinearLayout
+                android:id="@+id/limit_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <Button
+                android:id="@+id/limits_usual"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/limits_usual" />
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/any_fighter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:saveEnabled="false"
+            android:text="@string/any_fighter"
+            android:textSize="18sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="32dp"
+            android:paddingEnd="0dp"
+            android:text="@string/any_fighter_note" />
 
         <TextView
             android:layout_width="match_parent"
