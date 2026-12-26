@@ -54,8 +54,15 @@ enum class RulesMode(val label: Int) {
     CUSTOM(R.string.rules_custom),
 }
 
-/** What the host chose; the list is kept while another mode is on. */
-data class FightRules(val mode: RulesMode, val custom: Set<FightRule>) {
+/**
+ * What the host chose; the list is kept while another mode is on. [balanced]:
+ * the game brings each fighter as a copy cut down to common limits.
+ */
+data class FightRules(
+    val mode: RulesMode,
+    val custom: Set<FightRule>,
+    val balanced: Boolean = false,
+) {
     /** The mechanics to play with; none: the official rules. */
     val active: Set<FightRule>
         get() = when (mode) {
@@ -65,7 +72,8 @@ data class FightRules(val mode: RulesMode, val custom: Set<FightRule>) {
         }
 
     /** As `RUGEN_FIGHT_RULES` takes them. */
-    val names: String get() = active.joinToString(",") { it.id }
+    val names: String
+        get() = (active.map { it.id } + listOfNotNull(BALANCED.takeIf { balanced })).joinToString(",")
 
     fun with(rule: FightRule, on: Boolean): FightRules {
         val next = custom.toMutableSet()
@@ -76,27 +84,36 @@ data class FightRules(val mode: RulesMode, val custom: Set<FightRule>) {
         return copy(custom = next)
     }
 
-    fun title(context: Context): String =
-        if (mode == RulesMode.CUSTOM) {
+    fun title(context: Context): String {
+        val rules = if (mode == RulesMode.CUSTOM) {
             context.getString(R.string.rules_custom_count, custom.size)
         } else {
             context.getString(mode.label)
         }
+        return if (balanced) context.getString(R.string.rules_with_balance, rules) else rules
+    }
 
-    /** One line for the settings and for a backup: `custom:parry,fury`. */
-    fun write() = mode.name.lowercase() + ":" + custom.joinToString(",") { it.id }
+    /**
+     * One line for the settings and for a backup: `custom:parry,fury`, with
+     * `balanced` at the end of the list (an older app passes over it).
+     */
+    fun write() = mode.name.lowercase() + ":" +
+        (custom.map { it.id } + listOfNotNull(BALANCED.takeIf { balanced })).joinToString(",")
 
     fun save(context: Context) {
         prefs(context).edit().putString("rules", write()).apply()
     }
 
     companion object {
+        private const val BALANCED = "balanced"
+
         fun read(text: String?): FightRules {
             val (mode, list) = (text ?: "").split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
             val ids = list.split(",")
             return FightRules(
                 RulesMode.entries.find { it.name.lowercase() == mode } ?: RulesMode.OFFICIAL,
                 FightRule.entries.filter { it.id in ids }.toSet(),
+                BALANCED in ids,
             )
         }
 

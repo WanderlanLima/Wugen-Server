@@ -1,0 +1,116 @@
+diff --git a/src/api.rs b/src/api.rs
+index 1b37bf3..8c38f01 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -587,6 +587,8 @@ fn ticket(r: &Running, slot: usize, udp: &Option<String>) -> SessionTicket {
+ 
+ impl Api {
+     pub fn new(store: Store, mut cfg: ApiConfig, relay: Arc<Relay>) -> Arc<Self> {
++        // (a fight rule by name, but the one that changes how fighters are judged)
++        cfg.truth.balanced = cfg.fight_rules.iter().any(|r| r == "balanced");
+         let truth = Truth::new(
+             std::mem::take(&mut cfg.truth),
+             &cfg.name,
+@@ -3189,7 +3191,9 @@ impl Api {
+                 let n = db(s.desyncs_for(fp))?;
+                 (n >= rules.desyncs).then(|| format!("auto: desynced in {n} matches"))
+             }
+-            AutoCause::Analysis(detail) if rules.analysis => Some(format!("auto: {detail}")),
++            AutoCause::Analysis(detail) if rules.analysis && !self.truth.cfg.balanced => {
++                Some(format!("auto: {detail}"))
++            }
+             _ => None,
+         };
+         if let Some(r) = reason {
+@@ -4517,6 +4521,46 @@ pub(crate) mod tests {
+         );
+     }
+ 
++    /// Balanced: the games bring copies within its limits and check each
++    /// other's, so the analysis blocks nobody; the operator still does.
++    #[test]
++    fn a_balanced_server_leaves_the_analysis_to_the_games() {
++        let root = tmp("balanced");
++        let stop = "[Statedef -2]\n[State -2, stop]\ntype = Pause\ntrigger1 = Var(1)\ntime = 999999\nmovetime = 999999\n";
++        let copy = declare(&tiny_char(&root.join("copy"), "Copy", stop), Kind::Char);
++        let fair = declare(&tiny_char(&root.join("fair"), "Fair", ""), Kind::Char);
++        let stage = declare(&tiny_stage(&root.join("s")), Kind::Stage);
++        for (rules, kind) in [("parry", "blocked"), ("balanced,parry", "fair")] {
++            let api = Api::new(
++                Store::open(None).unwrap(),
++                ApiConfig {
++                    fight_rules: fight_rules(rules),
++                    ..Default::default()
++                },
++                Arc::new(Relay::default()),
++            );
++            let (_, ka) = register(&api);
++            let (_, kb) = register(&api);
++            let queue = |k: &str| {
++                let v = json!({"key": k, "ranked": false, "fight_rules": true});
++                json_of(api.handle(req("POST", "/queue", v)))
++            };
++            queue(&ka);
++            let id = queue(&kb)["found"]["match_id"].as_u64().unwrap();
++            pick(&api, id, &ka, &fair.0, Some(&stage.0));
++            let v = pick(&api, id, &kb, &copy.0, None);
++            assert_eq!(v["verdict"]["kind"], kind, "{rules}: {v}");
++            let analysis = AutoCause::Analysis("long_pause");
++            assert!(
++                api.auto_block(&api.store, &copy.0.fingerprint, analysis)
++                    .is_ok()
++            );
++            let blocked = api.store.blocked(&copy.0.fingerprint).unwrap().is_some();
++            assert_eq!(blocked, kind == "blocked");
++        }
++        let _ = std::fs::remove_dir_all(root);
++    }
++
+     #[test]
+     fn blocked_and_unbalanced_rules() {
+         let root = tmp("rules");
+diff --git a/src/matchup.rs b/src/matchup.rs
+index 4100d92..70726df 100644
+--- a/src/matchup.rs
++++ b/src/matchup.rs
+@@ -295,11 +295,16 @@ impl Matchup {
+     /// ([`verdict`]), then the blocklists (this server's and the official
+     /// feed); the result is signed with the server's key.
+     pub fn recompute_verdict(&mut self, store: &Store, t: &Thresholds, truth: &Truth) {
+-        let (Some(a), Some(b)) = (self.profile(0, store), self.profile(1, store)) else {
++        let (Some(mut a), Some(mut b)) = (self.profile(0, store), self.profile(1, store)) else {
+             self.verdict = None;
+             self.signed = None;
+             return;
+         };
++        if truth.cfg.balanced {
++            for f in a.flags.iter_mut().chain(&mut b.flags) {
++                f.severity = rugen_proto::Severity::Warn;
++            }
++        }
+         let rating = |i: usize| {
+             self.fighter(i)
+                 .and_then(|d| truth.rating(store, &d.fingerprint))
+diff --git a/src/truth.rs b/src/truth.rs
+index 5d7bc23..625ac41 100644
+--- a/src/truth.rs
++++ b/src/truth.rs
+@@ -62,6 +62,10 @@ pub struct TruthConfig {
+     /// `RUGEN_ADMIN_TOKEN`: enables the admin API.
+     pub admin_token: Option<String>,
+     pub auto: AutoBlock,
++    /// This server plays balanced (`balanced` among its fight rules): the
++    /// games bring copies cut down to its limits and check each other's, so
++    /// what the analysis blocks is no block here. The blocklists stay.
++    pub balanced: bool,
+ }
+ 
+ impl Default for TruthConfig {
+@@ -73,6 +77,7 @@ impl Default for TruthConfig {
+             pull_secs: 900,
+             admin_token: None,
+             auto: AutoBlock::default(),
++            balanced: false,
+         }
+     }
+ }

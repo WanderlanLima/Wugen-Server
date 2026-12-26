@@ -17,6 +17,13 @@
     <string name="rules_button">Regras da luta: %1$s</string>
     <string name="rules_title">Regras da luta</string>
     <string name="rules_intro">Escolha como serão as lutas no seu servidor. Quem entra vê estas regras no jogo, e os dois jogadores lutam com elas.</string>
+    <string name="balance_title">Balanceamento</string>
+    <string name="balance_loose">Solto</string>
+    <string name="balance_loose_note">Cada um joga com o lutador como ele é. Os que a análise proíbe continuam proibidos.</string>
+    <string name="balance_balanced">Equilibrado</string>
+    <string name="balance_balanced_note">O jogo usa uma cópia ajustada de cada lutador: golpes que matam de uma vez, paradas do tempo longas e combos sem fim perdem força. O lutador original de cada jogador não muda.</string>
+    <string name="mechanics_title">Mecânicas</string>
+    <string name="rules_with_balance">%1$s, equilibrado</string>
     <string name="rules_official">Oficiais</string>
     <string name="rules_official_note">Iguais às do servidor oficial, sem mecânicas especiais.</string>
     <string name="rules_offline">Do offline</string>

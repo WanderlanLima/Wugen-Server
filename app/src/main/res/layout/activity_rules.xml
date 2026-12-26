@@ -25,6 +25,54 @@
             android:textSize="16sp"
             android:text="@string/rules_intro" />
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:text="@string/balance_title" />
+
+        <RadioButton
+            android:id="@+id/balance_loose"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:saveEnabled="false"
+            android:text="@string/balance_loose"
+            android:textSize="18sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="32dp"
+            android:paddingEnd="0dp"
+            android:text="@string/balance_loose_note" />
+
+        <RadioButton
+            android:id="@+id/balance_balanced"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:saveEnabled="false"
+            android:text="@string/balance_balanced"
+            android:textSize="18sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="32dp"
+            android:paddingEnd="0dp"
+            android:text="@string/balance_balanced_note" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:text="@string/mechanics_title" />
+
         <RadioButton
             android:id="@+id/mode_official"
             android:layout_width="match_parent"

@@ -13,6 +13,8 @@ import android.widget.TextView
 class RulesActivity : Activity() {
     private lateinit var rules: FightRules
     private lateinit var modes: Map<RulesMode, RadioButton>
+    private lateinit var loose: RadioButton
+    private lateinit var balanced: RadioButton
     private val boxes = mutableMapOf<FightRule, CheckBox>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,6 +27,10 @@ class RulesActivity : Activity() {
             RulesMode.CUSTOM to findViewById<RadioButton>(R.id.mode_custom),
         )
         for ((mode, button) in modes) button.setOnClickListener { change(rules.copy(mode = mode)) }
+        loose = findViewById(R.id.balance_loose)
+        balanced = findViewById(R.id.balance_balanced)
+        loose.setOnClickListener { change(rules.copy(balanced = false)) }
+        balanced.setOnClickListener { change(rules.copy(balanced = true)) }
         val list = findViewById<LinearLayout>(R.id.list)
         for (rule in FightRule.entries) addRow(list, rule)
         findViewById<Button>(R.id.all).setOnClickListener {
@@ -60,6 +66,8 @@ class RulesActivity : Activity() {
 
     private fun show() {
         for ((mode, button) in modes) button.isChecked = mode == rules.mode
+        loose.isChecked = !rules.balanced
+        balanced.isChecked = rules.balanced
         for ((rule, box) in boxes) box.isChecked = rule in rules.custom
         findViewById<View>(R.id.custom).visibility =
             if (rules.mode == RulesMode.CUSTOM) View.VISIBLE else View.GONE

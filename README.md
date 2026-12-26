@@ -58,7 +58,10 @@ As mudanças no servidor ficam em `patches/`:
   `engine` que cada jogador declara (`rugen 0.8.0-w1 rules:fury+parry`): regras
   diferentes não começam a luta, e quem assiste usa as mesmas.
 - `0009`: desistir da revanche (`POST /room/{código}/rematch` com `on: false`;
-  `GET /room/{código}` leva `can_unask: true`).
+  `GET /room/{código}` leva `can_unask: true`);
+- `0010`: com `balanced` entre as regras da luta (Balanceamento: Equilibrado), a
+  análise do servidor não bloqueia lutadores: o jogo leva cópias ajustadas e cada
+  jogo confere a do adversário. As listas de bloqueio continuam.
 
 ## Endereço novo a cada início
 
