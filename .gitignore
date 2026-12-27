@@ -4,3 +4,5 @@ build/
 .work/
 local.properties
 app/src/main/jniLibs/
+desktop/target/
+dist/

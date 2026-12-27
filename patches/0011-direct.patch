@@ -1,0 +1,84 @@
+diff --git a/src/http.rs b/src/http.rs
+index 7e6432d..e13c9e1 100644
+--- a/src/http.rs
++++ b/src/http.rs
+@@ -224,8 +224,22 @@ pub struct AppState {
+     started: Instant,
+ }
+ 
++/// `RUGEN_DIRECT=1`: players connect straight here, so an address header is
++/// something they wrote themselves.
++fn direct() -> bool {
++    static DIRECT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *DIRECT.get_or_init(|| std::env::var("RUGEN_DIRECT").is_ok_and(|v| v == "1"))
++}
++
+ /// The client address: the tunnel / proxy header when present, else the socket peer.
+ fn client_ip(headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
++    client_ip_of(headers, peer, direct())
++}
++
++fn client_ip_of(headers: &HeaderMap, peer: SocketAddr, direct: bool) -> IpAddr {
++    if direct {
++        return peer.ip();
++    }
+     let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+     h("cf-connecting-ip")
+         .or_else(|| h("x-forwarded-for").and_then(|v| v.split(',').next()))
+@@ -624,6 +638,17 @@ mod tests {
+         out.split_once("\r\n\r\n").unwrap().1.to_string()
+     }
+ 
++    #[test]
++    fn a_direct_player_cannot_choose_its_address() {
++        let mut h = HeaderMap::new();
++        let said = header::HeaderValue::from_static("203.0.113.77");
++        h.insert("cf-connecting-ip", said.clone());
++        h.insert("x-forwarded-for", said);
++        let peer: SocketAddr = "198.51.100.9:5000".parse().unwrap();
++        assert_eq!(client_ip_of(&h, peer, true), peer.ip());
++        assert_eq!(client_ip_of(&h, peer, false).to_string(), "203.0.113.77");
++    }
++
+     #[test]
+     fn only_browsers_get_the_invite_page() {
+         let page = |method, uri: &str, accept: Option<&'static str>| {
+diff --git a/src/invite.html b/src/invite.html
+index e9bc8e1..0c299cf 100644
+--- a/src/invite.html
++++ b/src/invite.html
+@@ -36,7 +36,7 @@ section a { color: #ff8a66; }
+   <a class="open" id="open" href="#">Abrir no Wugen</a>
+ 
+   <section>
+-    <h2>O jogo abriu, mas não entrou?</h2>
++    <h2 id="by-hand">O jogo abriu, mas não entrou?</h2>
+     <p>Em ONLINE, toque em + NOVO SERVIDOR e cole este endereço:</p>
+     <code id="address"></code>
+     <button id="copy" type="button">Copiar endereço</button>
+@@ -64,6 +64,12 @@ $("open").href = /Android/i.test(navigator.userAgent)
+     `S.browser_fallback_url=${encodeURIComponent(location.origin + location.pathname + location.search + "#instalar")};end`
+   : `rugen://${path}`;
+ $("address").textContent = location.origin;
++// the game's links are always https: without a tunnel the address is pasted
++if (location.protocol === "http:") {
++  $("open").hidden = true;
++  $("open").style.display = "none";
++  $("by-hand").textContent = "Como entrar";
++}
+ if (hasRoom) {
+   $("room").textContent = `Código da sala: ${room}`;
+   $("room").hidden = false;
+diff --git a/src/main.rs b/src/main.rs
+index cd663f0..a978104 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -12,6 +12,8 @@
+ //! RUGEN_UDP_PUBLIC              host:port clients send UDP to,     <public url host>:<udp port>
+ //!                               "off" = no UDP relay at all (tunnel-only: nothing bound,
+ //!                               nothing advertised, clients use the /relay WebSocket at once)
++//! RUGEN_DIRECT                  1: no proxy in front, address headers
++//!                               of the requests are not believed   (off)
+ //! RUGEN_PUBLIC_URL              public https URL (logged, UDP host fallback)
+ //! RUGEN_DATA        --data      directory of rugen.db              /data
+ //! RUGEN_NAME        --name      server name in server lists        rugen server

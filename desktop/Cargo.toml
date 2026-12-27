@@ -1,0 +1,31 @@
+[package]
+name = "wugen-server"
+version = "0.1.17"
+edition = "2024"
+description = "Wugen Server for Windows and Linux: hosts a rugen-server for friends"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "glow", "x11", "wayland"] }
+# asks the router to open the port (UPnP)
+igd-next = { version = "0.18", default-features = false, features = ["io_sync"] }
+rfd = "0.18"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects",
+  "Win32_System_Power", "Win32_System_Threading",
+] }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+lto = "thin"
+strip = true

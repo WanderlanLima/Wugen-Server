@@ -1,4 +1,7 @@
-# Wugen Server para Android
+# Wugen Server
+
+O servidor de Wugen para Android, Windows e Linux. Sobre os dois últimos, veja
+[Windows e Linux](#windows-e-linux).
 
 Protótipo que roda o [rugen-server](https://github.com/rugen-dev/rugen-server)
 em um celular Android e cria um endereço público com o Quick Tunnel da
@@ -69,6 +72,32 @@ As mudanças no servidor ficam em `patches/`:
   mudou (`hit_300`, `combo_400`, `scene_600`, `stop_60`, ou `_off`; o que está no
   padrão não é enviado) e `catalog` (só lutadores do catálogo). Quem confere os
   dois são os jogos, não o servidor.
+- `0011`: `RUGEN_DIRECT=1`, para o servidor sem túnel: o IP de quem entra é o da
+  conexão, não o que o jogador escreve no cabeçalho. A página de convite aberta
+  sem HTTPS mostra só o endereço para colar.
+
+## Windows e Linux
+
+O programa fica em `desktop/` (Rust, egui), com as mesmas opções e os mesmos
+textos do app (`strings.xml`), e abre o `rugen-server` e o `cloudflared` que
+estão na mesma pasta. O backup é o mesmo do Android, nos dois sentidos.
+
+Os jogadores entram de três jeitos:
+
+- **Túnel**: como no Android.
+- **Direto**: sem túnel. O programa pede ao roteador (UPnP) a porta, TCP e UDP, e
+  a devolve ao parar. Precisa de IP público; os jogadores veem o IP e não há HTTPS.
+- **Mesma rede**: só o Wi-Fi ou o cabo.
+
+O endereço novo a cada início (abaixo) só é publicado no modo Túnel.
+
+`scripts/build-desktop.sh` compila para o sistema em que roda (x86_64) e deixa o
+arquivo em `dist/`. O GitHub Actions (`desktop.yml`) faz isso nos dois sistemas a
+cada envio para a `main` e publica em `releases/download/desktop/`. A página de
+download é `docs/index.html`, para o GitHub Pages (main, pasta `/docs`).
+
+Testes com os programas de verdade:
+`WUGEN_SERVER_BIN=<pasta deles> cargo test -- --include-ignored`.
 
 ## Endereço novo a cada início
 
@@ -87,11 +116,11 @@ troca o endereço se o servidor novo provar a mesma chave.
 - O endereço muda a cada início (o jogo acha o novo sozinho). O Quick Tunnel é destinado a testes e não tem
   garantia de disponibilidade.
 - As partidas usam WebSocket, porque o túnel não transporta UDP.
-- O servidor só escuta em `127.0.0.1`: ninguém entra pela rede local.
+- No Android, o servidor só escuta em `127.0.0.1`: ninguém entra pela rede local.
 - Desinstalar o app apaga as contas e o ranking do servidor. Antes, use
   **Fazer backup**; **Restaurar backup** traz tudo de volta, também em outro
   celular. O arquivo contém a chave que identifica o servidor: não o divulgue.
 
 ## Licenças de terceiros
 
-O APK inclui o rugen-server (MIT ou Apache-2.0) e o cloudflared (Apache-2.0).
+O APK e os pacotes de Windows e Linux incluem o rugen-server (MIT ou Apache-2.0) e o cloudflared (Apache-2.0).

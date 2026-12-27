@@ -1,0 +1,63 @@
+name: Windows e Linux
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # the older Ubuntu: the program then runs on older systems too
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # the patches only apply with their own line ends
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .work/rugen-server
+            desktop/target
+          key: desktop-${{ matrix.os }}-${{ hashFiles('scripts/versions.env', 'patches/*', 'desktop/Cargo.lock') }}
+      - run: scripts/build-desktop.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wugen-server-${{ matrix.os }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  # one rolling release, only when both systems built
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: |
+          gh release view desktop >/dev/null 2>&1 ||
+            gh release create desktop --prerelease --target "$GITHUB_SHA" \
+              --title "Wugen Server para Windows e Linux" \
+              --notes "Compilação mais recente da main. 64 bits (x86_64)."
+          gh release upload desktop Wugen-Server-Windows.zip Wugen-Server-Linux.tar.gz --clobber
