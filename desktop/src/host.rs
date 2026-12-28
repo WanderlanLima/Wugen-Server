@@ -40,8 +40,12 @@ pub struct Status {
     /// The one for the same network, when it is another.
     pub lan: Option<String>,
     pub counts: Counts,
-    /// What the router said (direct only).
+    /// What the router said (direct and public).
     pub door: Option<Door>,
+    /// The server's key, by which the games find it (public only).
+    pub key: Option<String>,
+    /// The games can find it now; `None`: not tried yet (public only).
+    pub listed: Option<bool>,
     pub error: String,
 }
 
@@ -57,6 +61,8 @@ const LOG_LINES: usize = 400;
 pub struct Shared {
     status: Mutex<Status>,
     log: Mutex<VecDeque<String>>,
+    /// The internet addresses of this computer: never written in the log.
+    secret: Mutex<Vec<String>>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -69,6 +75,7 @@ impl Shared {
         Arc::new(Shared {
             status: Mutex::default(),
             log: Mutex::default(),
+            secret: Mutex::default(),
             wake: Box::new(wake),
         })
     }
@@ -90,9 +97,20 @@ impl Shared {
         (self.wake)();
     }
 
+    fn hide(&self, ip: Ipv4Addr) {
+        let (ip, mut all) = (ip.to_string(), lock(&self.secret));
+        if !all.contains(&ip) {
+            all.push(ip);
+        }
+    }
+
     pub fn log(&self, line: impl Into<String>) {
+        let mut line = line.into();
+        for ip in lock(&self.secret).iter() {
+            line = line.replace(ip, "(IP oculto)");
+        }
         let mut log = lock(&self.log);
-        log.push_back(line.into());
+        log.push_back(line);
         while log.len() > LOG_LINES {
             log.pop_front();
         }
@@ -170,6 +188,18 @@ fn counts(health: &str) -> Option<Counts> {
     };
     Some(Counts { online: field("online")?, rooms: field("rooms")?, matches: field("matches")? })
 }
+
+/// The key in rugen-server's `/health`.
+fn server_key(health: &str) -> Option<String> {
+    let (_, rest) = health.split_once("\"key\":\"")?;
+    let key = rest.split('"').next()?;
+    (key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())).then(|| key.into())
+}
+
+/// How often a public server looks whether its internet address changed (the
+/// provider gives another one now and then), and with no internet yet.
+const LOOK_EVERY: Duration = Duration::from_secs(120);
+const LOOK_RETRY: Duration = Duration::from_secs(20);
 
 /// The published address is forgotten after some hours: say it again.
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -291,7 +321,11 @@ impl Run {
         if !self.until(30, &mut running[0], "o servidor", || healthy().is_some())? {
             return Ok(());
         }
-        if tunnel { self.tunnel(running, port) } else { self.open(running, port) }
+        match self.set.reach {
+            Reach::Tunnel => self.tunnel(running, port),
+            Reach::Public => self.public(running, port),
+            Reach::Direct | Reach::Lan => self.open(running, port),
+        }
     }
 
     /// Players come straight here.
@@ -339,6 +373,105 @@ impl Run {
                 return Ok(());
             }
         }
+    }
+
+    /// Asks the router for the port. The address to publish: none behind a
+    /// shared one, where nobody could come in.
+    fn door(&self, port: u16) -> (Option<Ipv4Addr>, Door, Option<net::PortMap>) {
+        // the tests: neither the router nor the internet is asked
+        let fixed = std::env::var("WUGEN_SERVER_IP").ok().and_then(|ip| ip.parse().ok());
+        let (door, map) = match net::lan_ip() {
+            _ if fixed.is_some() => (Door::Open(fixed.unwrap_or(Ipv4Addr::LOCALHOST)), None),
+            Some(ip) => net::open_port(ip, port),
+            None => (Door::Closed("no network".into()), None),
+        };
+        let ip = match &door {
+            Door::Open(ip) => Some(*ip),
+            Door::Shared => None,
+            // perhaps opened by hand
+            Door::Closed(_) => net::seen_ip(),
+        };
+        if let Some(ip) = ip {
+            self.out.hide(ip);
+        }
+        self.out.log(match &door {
+            Door::Open(_) => "router: port open".into(),
+            other => format!("router: {other:?}"),
+        });
+        (ip, door, map)
+    }
+
+    /// Everybody with the game comes straight here, by the server's key.
+    fn public(&self, running: &mut [Child], port: u16) -> Result<(), String> {
+        let mut now = Status { phase: Phase::Connecting, ..Default::default() };
+        self.out.publish(now.clone());
+        now.key = net::get(port, "/health").and_then(|h| server_key(&h));
+        let (mut ip, door, mut map) = self.door(port);
+        now.door = Some(door);
+        now.phase = Phase::Online;
+        let mut announce: Option<(Child, Ipv4Addr)> = None;
+        let mut announce_at = Instant::now();
+        let mut renew = Instant::now() + net::RENEW;
+        let mut look = Instant::now() + if ip.is_some() { LOOK_EVERY } else { LOOK_RETRY };
+        let end = loop {
+            if let Some(code) = code(&mut running[0]) {
+                break Err(format!("o servidor encerrou (código {code})"));
+            }
+            now.counts = net::get(port, "/health").and_then(|h| counts(&h)).unwrap_or_default();
+            if let Some((p, said)) = &mut announce
+                && let Some(code) = code(p)
+            {
+                let fine = code == "0";
+                // moved meanwhile: the new address is still to be told
+                if Some(*said) == ip {
+                    now.listed = Some(fine);
+                    announce_at = Instant::now() + if fine { ANNOUNCE_EVERY } else { ANNOUNCE_RETRY };
+                }
+                announce = None;
+            }
+            self.out.publish(now.clone());
+            if let Some(m) = &map
+                && Instant::now() >= renew
+            {
+                renew = Instant::now() + net::RENEW;
+                if let Err(e) = m.renew() {
+                    self.out.log(format!("router: {e}"));
+                }
+            }
+            if Instant::now() >= look {
+                let seen = net::seen_ip();
+                if seen.is_some() && seen != ip {
+                    // the router may have started again: it forgot the port
+                    drop(map.take());
+                    let (new, door, got) = self.door(port);
+                    if new != ip {
+                        self.out.log("the internet address changed");
+                        now.listed = None;
+                        announce_at = Instant::now();
+                    }
+                    (ip, now.door, map) = (new, Some(door), got);
+                }
+                look = Instant::now() + if seen.is_some() { LOOK_EVERY } else { LOOK_RETRY };
+            }
+            if let Some(ip) = ip
+                && announce.is_none()
+                && Instant::now() >= announce_at
+            {
+                let mut c = self.command(&self.programs.server);
+                c.args(["--announce", &format!("http://{ip}:{port}")]);
+                match self.spawn("announce", c, None) {
+                    Ok(p) => announce = Some((p, ip)),
+                    Err(e) => break Err(e),
+                }
+            }
+            if self.wait(Duration::from_secs(3)) {
+                break Ok(());
+            }
+        };
+        if let Some((p, _)) = &mut announce {
+            self::end(p);
+        }
+        end
     }
 
     /// Players come through Cloudflare.
@@ -454,6 +587,22 @@ mod tests {
         assert_eq!(tunnel_url(line).as_deref(), Some("https://blue-cat-9.trycloudflare.com"));
         assert_eq!(tunnel_url("POST https://api.trycloudflare.com/tunnel"), None);
         assert_eq!(tunnel_url("see https://developers.cloudflare.com"), None);
+    }
+
+    #[test]
+    fn the_log_never_says_the_internet_address() {
+        let s = Shared::new(|| ());
+        s.hide(Ipv4Addr::new(177, 10, 20, 30));
+        s.log("announce: http://177.10.20.30:7777");
+        assert_eq!(s.log_text(), "announce: http://(IP oculto):7777");
+    }
+
+    #[test]
+    fn the_key_comes_from_the_servers_health() {
+        let key = "ab".repeat(32);
+        assert_eq!(server_key(&format!(r#"{{"key":"{key}","x":1}}"#)), Some(key));
+        assert_eq!(server_key(r#"{"key":null}"#), None);
+        assert_eq!(server_key(r#"{"key":"zz"}"#), None);
     }
 
     #[test]

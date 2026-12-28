@@ -1,8 +1,9 @@
 //! Addresses: this computer's on its network, and the port asked of the router.
 
 use igd_next::{AddPortError, Gateway, PortMappingProtocol, SearchOptions};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 /// Body of a 200 answer of a program on this computer, else `None`.
@@ -44,6 +45,48 @@ pub fn is_public(ip: Ipv4Addr) -> bool {
         || ip.is_multicast()
         || a == 0
         || (a == 100 && (64..128).contains(&b)))
+}
+
+const STUN: &str = "stun.cloudflare.com:3478";
+
+/// The address the internet sees this computer at (STUN, RFC 8489): what the
+/// router cannot say when it refuses to open the port. Blocks up to 3 s.
+pub fn seen_ip() -> Option<Ipv4Addr> {
+    let to = STUN.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)?;
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect(to).ok()?;
+    s.set_read_timeout(Some(Duration::from_millis(1500))).ok()?;
+    // binding request: no attributes, the magic cookie and a random number
+    let mut ask = vec![0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42];
+    for _ in 0..2 {
+        ask.extend(RandomState::new().hash_one(0).to_be_bytes());
+    }
+    ask.truncate(20);
+    let mut buf = [0; 512];
+    for _ in 0..2 {
+        s.send(&ask).ok()?;
+        if let Ok(n) = s.recv(&mut buf) {
+            return mapped(&buf[..n], &ask[8..]).filter(|ip| is_public(*ip));
+        }
+    }
+    None
+}
+
+/// XOR-MAPPED-ADDRESS of the success answer to request `id`.
+fn mapped(answer: &[u8], id: &[u8]) -> Option<Ipv4Addr> {
+    let (head, mut rest) = answer.split_at_checked(20)?;
+    if head[..2] != [1, 1] || head[8..] != *id {
+        return None;
+    }
+    loop {
+        let (h, more) = rest.split_at_checked(4)?;
+        let len = usize::from(u16::from_be_bytes([h[2], h[3]]));
+        let value = more.get(..len)?;
+        if h[..2] == [0, 0x20] && len == 8 && value[1] == 1 {
+            return Some(Ipv4Addr::new(value[4] ^ 0x21, value[5] ^ 0x12, value[6] ^ 0xA4, value[7] ^ 0x42));
+        }
+        rest = more.get(len.next_multiple_of(4)..)?;
+    }
 }
 
 /// What the host typed as the server's internet address, as `host` or
@@ -155,6 +198,21 @@ mod tests {
         assert!(public("177.10.20.30") && public("100.128.0.1") && public("172.32.0.1"));
         for ip in ["100.64.0.1", "100.127.9.9", "10.0.0.1", "192.168.0.1", "172.16.0.1", "0.0.0.0"] {
             assert!(!public(ip), "{ip}");
+        }
+    }
+
+    #[test]
+    fn the_internet_says_where_we_are() {
+        let id = [7; 12];
+        let mut a = vec![1, 1, 0, 20, 0x21, 0x12, 0xA4, 0x42];
+        a.extend(id);
+        // another attribute first, padded to 4 bytes
+        a.extend([0x80, 0x22, 0, 3, b'a', b'b', b'c', 0]);
+        a.extend([0, 0x20, 0, 8, 0, 1, 9, 9, 177 ^ 0x21, 10 ^ 0x12, 20 ^ 0xA4, 30 ^ 0x42]);
+        assert_eq!(mapped(&a, &id), Some(Ipv4Addr::new(177, 10, 20, 30)));
+        assert_eq!(mapped(&a, &[8; 12]), None, "not our question");
+        for n in 0..a.len() {
+            assert_eq!(mapped(&a[..n], &id), None, "cut at {n}");
         }
     }
 

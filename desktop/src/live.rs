@@ -96,6 +96,43 @@ fn a_server_on_the_network_starts_saves_and_moves() {
     assert!(!there.exists());
 }
 
+/// Told to a relay of ours: nothing leaves this computer.
+#[test]
+#[ignore = "needs rugen-server"]
+fn a_server_on_the_network_is_found_by_its_key_and_hides_its_address() {
+    use std::io::{Read, Write};
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = relay.local_addr().unwrap();
+    // SAFETY: read only by the programs this test starts
+    unsafe {
+        std::env::set_var("WUGEN_SERVER_IP", "203.0.113.7");
+        std::env::set_var("RUGEN_ANNOUNCE_RELAYS", format!("http://{at}"));
+    }
+    let told = std::thread::spawn(move || {
+        let (mut s, _) = relay.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (mut all, mut buf) = (Vec::new(), [0; 2048]);
+        let text = b"u=http://203.0.113.7:17773";
+        while !all.windows(text.len()).any(|w| w == text) {
+            let n = s.read(&mut buf).unwrap();
+            assert!(n > 0, "{:?}", String::from_utf8_lossy(&all));
+            all.extend(&buf[..n]);
+        }
+        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        all.starts_with(b"PUT /")
+    });
+    let home = Home::new("public");
+    let (session, shared) = home.start(Reach::Public, 17_773);
+    let s = until(&shared, 60, |s| s.listed.is_some());
+    assert_eq!((s.phase, s.listed), (Phase::Online, Some(true)), "{}", shared.log_text());
+    assert!(told.join().unwrap());
+    assert_eq!(s.key.map(|k| k.len()), Some(64));
+    assert_eq!((s.url, s.lan), (None, None));
+    assert!(!shared.log_text().contains("203.0.113.7"), "{}", shared.log_text());
+    drop(session);
+    assert!(net::get(17_773, "/health").is_none(), "the server is gone");
+}
+
 #[test]
 #[ignore = "needs rugen-server, cloudflared and the internet"]
 fn a_tunnel_gives_a_public_address() {

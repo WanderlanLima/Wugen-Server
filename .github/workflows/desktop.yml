@@ -14,6 +14,7 @@ jobs:
       matrix:
         # the older Ubuntu: the program then runs on older systems too
         os: [ubuntu-22.04, windows-latest]
+        bits: [64, 32]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -31,11 +32,13 @@ jobs:
             ~/.cargo/git
             .work/rugen-server
             desktop/target
-          key: desktop-${{ matrix.os }}-${{ hashFiles('scripts/versions.env', 'patches/*', 'desktop/Cargo.lock') }}
-      - run: scripts/build-desktop.sh
+          key: desktop-${{ matrix.os }}-${{ matrix.bits }}-${{ hashFiles('scripts/versions.env', 'patches/*', 'desktop/Cargo.lock') }}
+      - if: runner.os == 'Linux' && matrix.bits == 32
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib g++-multilib
+      - run: scripts/build-desktop.sh ${{ matrix.bits }}
       - uses: actions/upload-artifact@v4
         with:
-          name: wugen-server-${{ matrix.os }}
+          name: wugen-server-${{ matrix.os }}-${{ matrix.bits }}
           path: |
             dist/*.zip
             dist/*.tar.gz
@@ -59,5 +62,5 @@ jobs:
           gh release view desktop >/dev/null 2>&1 ||
             gh release create desktop --prerelease --target "$GITHUB_SHA" \
               --title "Wugen Server para Windows e Linux" \
-              --notes "Compilação mais recente da main. 64 bits (x86_64)."
-          gh release upload desktop Wugen-Server-Windows.zip Wugen-Server-Linux.tar.gz --clobber
+              --notes "Compilação mais recente da main. 64 bits (x86_64) e 32 bits (i686)."
+          gh release upload desktop Wugen-Server-Windows{,-32bits}.zip Wugen-Server-Linux{,-32bits}.tar.gz --clobber

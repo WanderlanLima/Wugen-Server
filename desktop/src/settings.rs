@@ -77,17 +77,21 @@ pub enum Reach {
     Tunnel,
     /// Straight to this computer over the internet; needs an open port.
     Direct,
+    /// As `Direct`, for everybody with the game: found by the server's key,
+    /// and the address is on no screen.
+    Public,
     /// Only the same Wi-Fi or cable network.
     Lan,
 }
 
 impl Reach {
-    pub const ALL: [Reach; 3] = [Reach::Tunnel, Reach::Direct, Reach::Lan];
+    pub const ALL: [Reach; 4] = [Reach::Tunnel, Reach::Public, Reach::Direct, Reach::Lan];
 
     pub fn id(self) -> &'static str {
         match self {
             Reach::Tunnel => "tunnel",
             Reach::Direct => "direct",
+            Reach::Public => "public",
             Reach::Lan => "lan",
         }
     }

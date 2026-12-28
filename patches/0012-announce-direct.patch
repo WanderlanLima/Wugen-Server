@@ -1,0 +1,29 @@
+diff --git a/src/announce.rs b/src/announce.rs
+index c77d061..1b408f4 100644
+--- a/src/announce.rs
++++ b/src/announce.rs
+@@ -42,9 +42,13 @@ fn record(name: &str, url: &str) -> Vec<u8> {
+ 
+ /// The name to publish under and the signed body, `seq` microseconds old.
+ fn packet(key: &SigningKey, url: &str, seq: u64) -> Result<(String, Vec<u8>), String> {
+-    if !url.starts_with("https://") || url.len() > 200 || !url.bytes().all(|b| b.is_ascii_graphic())
+-    {
+-        return Err(format!("{url:?}: expected a short https address"));
++    // a tunnel's https address, or this very computer's: http://ip:port
++    let fine = match url.strip_prefix("http://") {
++        Some(at) => at.parse::<std::net::SocketAddrV4>().is_ok(),
++        None => url.starts_with("https://"),
++    };
++    if !fine || url.len() > 200 || !url.bytes().all(|b| b.is_ascii_graphic()) {
++        return Err("expected a short https address, or http://ip:port".into());
+     }
+     let mut seed = [0; 32];
+     let hex = key.seed_hex();
+@@ -117,5 +121,7 @@ mod tests {
+         assert_eq!(&body[64..72], 1_700_000u64.to_be_bytes());
+         assert!(packet(&key, "http://blue-cat.trycloudflare.com", 1).is_err());
+         assert!(packet(&key, "https://a b", 1).is_err());
++        assert!(packet(&key, "http://203.0.113.7:7777", 1).is_ok());
++        assert!(packet(&key, "http://203.0.113.7:7777/x", 1).is_err());
+     }
+ }

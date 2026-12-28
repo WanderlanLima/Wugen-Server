@@ -75,6 +75,7 @@ As mudanças no servidor ficam em `patches/`:
 - `0011`: `RUGEN_DIRECT=1`, para o servidor sem túnel: o IP de quem entra é o da
   conexão, não o que o jogador escreve no cabeçalho. A página de convite aberta
   sem HTTPS mostra só o endereço para colar.
+- `0012`: `--announce` aceita também `http://ip:porta`, para o modo Para todos.
 
 ## Windows e Linux
 
@@ -82,17 +83,24 @@ O programa fica em `desktop/` (Rust, egui), com as mesmas opções e os mesmos
 textos do app (`strings.xml`), e abre o `rugen-server` e o `cloudflared` que
 estão na mesma pasta. O backup é o mesmo do Android, nos dois sentidos.
 
-Os jogadores entram de três jeitos:
+Os jogadores entram de quatro jeitos:
 
 - **Túnel**: como no Android.
 - **Direto**: sem túnel. O programa pede ao roteador (UPnP) a porta, TCP e UDP, e
   a devolve ao parar. Precisa de IP público; os jogadores veem o IP e não há HTTPS.
+- **Para todos**: como no Direto, mas quem tem o jogo vê o servidor na lista sem
+  receber endereço nenhum, e o IP não aparece nas telas nem no registro. O
+  programa publica o endereço assinado com a chave do servidor (abaixo), olha a
+  cada 2 minutos se o IP mudou (STUN) e publica o novo. O jogo só procura os
+  servidores de `servidores.json`, na release `conteudo` do Wugen-conteudo:
+  `{"servers":[{"key":"<código do servidor>","name":"<nome>"}]}`.
+  O registro publicado é público: isso tira o IP das telas, não o torna secreto.
 - **Mesma rede**: só o Wi-Fi ou o cabo.
 
-O endereço novo a cada início (abaixo) só é publicado no modo Túnel.
+O endereço novo a cada início (abaixo) só é publicado nos modos Túnel e Para todos.
 
-`scripts/build-desktop.sh` compila para o sistema em que roda (x86_64) e deixa o
-arquivo em `dist/`. O GitHub Actions (`desktop.yml`) faz isso nos dois sistemas a
+`scripts/build-desktop.sh` compila para o sistema em que roda (x86_64; com `32`,
+para computadores de 32 bits, i686) e deixa o arquivo em `dist/`. O GitHub Actions (`desktop.yml`) faz isso nos dois sistemas a
 cada envio para a `main` e publica em `releases/download/desktop/`. A página de
 download é `docs/index.html`, para o GitHub Pages (main, pasta `/docs`).
 

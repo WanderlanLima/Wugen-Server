@@ -50,6 +50,7 @@ fn reach_name(r: Reach) -> &'static str {
     match r {
         Reach::Tunnel => "Túnel",
         Reach::Direct => "Direto",
+        Reach::Public => "Para todos",
         Reach::Lan => "Mesma rede",
     }
 }
@@ -62,6 +63,9 @@ fn reach_note(r: Reach) -> &'static str {
         Reach::Direct => {
             "Amigos entram de qualquer lugar direto neste computador, com menos atraso. Precisa de uma porta aberta no roteador; o programa tenta abrir sozinho."
         }
+        Reach::Public => {
+            "Todos que têm o jogo veem este servidor na lista e entram com um toque, sem túnel e sem prazo. Precisa de uma porta aberta no roteador; o programa tenta abrir sozinho."
+        }
         Reach::Lan => {
             "Só entra quem está no mesmo Wi-Fi ou cabo. É o de menor atraso e não usa a internet."
         }
@@ -69,6 +73,10 @@ fn reach_note(r: Reach) -> &'static str {
 }
 
 const DIRECT_WARNING: &str = "Sem o túnel, os jogadores veem o seu IP e a conexão não é criptografada. Convide só quem você conhece, e use no servidor uma senha que não usa em outro lugar.";
+
+const PUBLIC_WARNING: &str = "O seu IP não aparece no programa nem no jogo. Mas a conexão vem direto para cá e não é criptografada: quem entende de redes consegue descobrir o IP. Para escondê-lo de verdade, use o Túnel.";
+
+const SHARED_IP: &str = "O seu roteador não tem um IP só dele na internet, provavelmente porque a operadora divide um entre vários clientes. Assim ninguém consegue entrar direto: use o Túnel, ou peça um IP público à operadora.";
 
 /// `dd/mm/aaaa` of a time in milliseconds, as (day, month, year).
 fn date(ms: u64) -> (u64, u64, u64) {
@@ -366,6 +374,8 @@ impl App {
             }
             if self.set.reach == Reach::Direct {
                 ui.label(RichText::new(DIRECT_WARNING).size(15.0).color(strike::WAIT));
+            } else if self.set.reach == Reach::Public {
+                ui.label(RichText::new(PUBLIC_WARNING).size(15.0).color(strike::WAIT));
             }
             if left && idle {
                 self.save();
@@ -389,7 +399,7 @@ impl App {
         let (color, text) = match status.phase {
             Phase::Stopped => (strike::IDLE, t("status_stopped").to_string()),
             Phase::Starting => (strike::WAIT, t("status_starting").into()),
-            Phase::Connecting if self.set.reach == Reach::Direct => {
+            Phase::Connecting if matches!(self.set.reach, Reach::Direct | Reach::Public) => {
                 (strike::WAIT, "Falando com o roteador…".into())
             }
             Phase::Connecting => (strike::WAIT, t("status_connecting").into()),
@@ -447,18 +457,21 @@ impl App {
                 note(ui, t("address_note"));
             }
         }
+        if self.set.reach == Reach::Public {
+            self.listed(ui, status);
+        }
         let typed = !self.set.address.trim().is_empty();
         let told = match &status.door {
             Some(Door::Open(_)) => Some((strike::GOOD, format!("O roteador abriu a porta {port}."))),
             Some(Door::Shared) => Some((
                 strike::WAIT,
-                "O seu roteador não tem um IP só dele na internet, provavelmente porque a operadora divide um entre vários clientes. Assim ninguém consegue entrar direto: use o Túnel, ou peça um IP público à operadora.".to_string(),
+                SHARED_IP.to_string(),
             )),
             Some(Door::Closed(_)) => Some((
                 strike::WAIT,
                 format!(
                     "O roteador não abriu a porta sozinho. Abra a porta {port} (TCP e UDP) nele, apontando para este computador{}. Se não der, use o Túnel.",
-                    if typed { "" } else { ", e digite o seu IP da internet antes de iniciar" }
+                    if typed || self.set.reach == Reach::Public { "" } else { ", e digite o seu IP da internet antes de iniciar" }
                 ),
             )),
             None => None,
@@ -476,6 +489,26 @@ impl App {
         }
         if self.set.reach != Reach::Tunnel {
             note(ui, "Se o firewall do computador perguntar, permita o rugen-server.");
+        }
+    }
+
+    /// Whether the games find this server, and the code that puts it in
+    /// their list.
+    fn listed(&mut self, ui: &mut Ui, status: &Status) {
+        let (color, text) = match (status.listed, &status.door) {
+            (Some(true), _) => (strike::GOOD, "Os jogos já conseguem achar este servidor."),
+            (Some(false), _) => (strike::WAIT, "Não consegui avisar os jogos. Tentando de novo em um minuto."),
+            // said below
+            (None, Some(Door::Shared)) => (strike::WAIT, ""),
+            (None, _) => (strike::WAIT, "Avisando os jogos onde o servidor está…"),
+        };
+        if !text.is_empty() {
+            ui.label(RichText::new(text).size(15.0).color(color));
+        }
+        if let Some(key) = status.key.clone() {
+            let size = vec2(ui.available_width(), 42.0);
+            self.copy_button(ui, "key", "Copiar código do servidor", size, || key);
+            note(ui, "Mande este código ao dono do Wugen uma vez só: com ele, o servidor entra na lista de todos os jogadores. O código não mostra o seu IP.");
         }
     }
 
