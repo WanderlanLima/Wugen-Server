@@ -1,0 +1,25 @@
+diff --git a/src/sys.rs b/src/sys.rs
+index 86c06b0..645d057 100644
+--- a/src/sys.rs
++++ b/src/sys.rs
+@@ -15,7 +15,8 @@ pub fn fd_limit() -> Option<(u64, u64)> {
+     };
+     // SAFETY: getrlimit only writes the struct it is given
+     (unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } == 0)
+-        .then_some((r.rlim_cur, r.rlim_max))
++        // (32 bits wide on a 32-bit computer)
++        .then_some((r.rlim_cur as u64, r.rlim_max as u64))
+ }
+ 
+ #[cfg(not(target_os = "linux"))]
+@@ -30,8 +31,8 @@ pub fn raise_fd_limit() -> Option<(u64, u64)> {
+     let (soft, hard) = fd_limit()?;
+     if soft < hard {
+         let r = libc::rlimit {
+-            rlim_cur: hard,
+-            rlim_max: hard,
++            rlim_cur: hard as libc::rlim_t,
++            rlim_max: hard as libc::rlim_t,
+         };
+         // SAFETY: setrlimit only reads the struct it is given
+         if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &r) } != 0 {
