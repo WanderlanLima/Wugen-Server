@@ -1,0 +1,770 @@
+diff --git a/src/api.rs b/src/api.rs
+index fed16d6..5928b41 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -971,6 +971,8 @@ impl Api {
+                 let mut v = serde_json::to_value(db(self.info())?).unwrap_or(Value::Null);
+                 // brackets can be completed with bots here
+                 v["bots"] = json!(true);
++                // a forgotten password has a way back (`recover`)
++                v["recovery"] = json!(true);
+                 if !self.cfg.color.is_empty() {
+                     v["color"] = json!(self.cfg.color);
+                 }
+@@ -1090,7 +1092,11 @@ impl Api {
+             ("GET", ["v1", "identity"]) => self.identity(&req),
+             ("POST", ["v1", "card"]) => {
+                 let a = self.me(&req, &v)?;
+-                let card = clean_card(&v["card"]);
++                let mut card = clean_card(&v["card"]);
++                let p = db(self.store.progress(&a))?;
++                if let Some(c) = card.as_object_mut() {
++                    c.retain(|kind, name| p.allows(kind, name.as_str().unwrap_or("")));
++                }
+                 db(self.store.set_card(a.id, &card.to_string()))?;
+                 ok(&card)
+             }
+@@ -1102,8 +1108,15 @@ impl Api {
+                     "profile": a.info(),
+                     "card": serde_json::from_str(&card).unwrap_or(json!({})),
+                     "streak": db(self.store.streak(id))?,
++                    "level": db(self.store.progress(&a))?.level,
+                 }))
+             }
++            ("GET", ["v1", "progress"]) => {
++                let a = self.me(&req, &v)?;
++                let mut p = db(self.store.progress(&a))?.json();
++                p["recovery"] = db(self.store.has_recovery(a.id))?.into();
++                ok(&p)
++            }
+             ("GET", ["v1", "account"]) => self.account(&req, &v, "info"),
+             ("POST", ["v1", "account", op]) => self.account(&req, &v, op),
+             ("POST", ["v1", "admin", "tournament", code, "cancel"]) => {
+@@ -4112,6 +4125,44 @@ pub(crate) mod tests {
+         assert_eq!(gone.status, 404);
+     }
+ 
++    #[test]
++    fn fights_give_levels_and_prizes() {
++        let api = api();
++        let (a, ka) = register(&api);
++        let progress =
++            || json_of(api.handle(req("GET", &format!("/v1/progress?key={ka}"), Value::Null)));
++        let none = progress();
++        assert_eq!((&none["level"], &none["xp"]), (&json!(1), &json!(0)));
++        assert_eq!(none["daily"].as_array().unwrap().len(), 3);
++        let set = |back: &str| {
++            let body = json!({"key": ka, "card": {"back": back, "color": "ice"}});
++            json_of(api.handle(req("POST", "/v1/card", body)))
++        };
++        assert_eq!(set("bolts"), json!({"color": "ice"}), "a prize not won yet");
++        for _ in 0..4 {
++            let (b, _) = register(&api);
++            let m = api.store().new_match([a, b], true, "{}").unwrap();
++            let w = ReportData {
++                winner: a,
++                ..Default::default()
++            };
++            api.store().report(a, m, &w).unwrap();
++            api.store().report(b, m, &w).unwrap();
++        }
++        let p = progress();
++        assert!(
++            p["level"].as_u64().unwrap() >= 3 && p["xp"].as_u64().unwrap() >= 480,
++            "{p}"
++        );
++        assert_eq!(set("bolts"), json!({"back": "bolts", "color": "ice"}));
++        let card = json_of(api.handle(req("GET", &format!("/v1/card/{a}"), Value::Null)));
++        assert_eq!(card["level"], p["level"]);
++        assert_eq!(
++            api.handle(req("GET", "/v1/progress", Value::Null)).status,
++            401
++        );
++    }
++
+     #[test]
+     fn rooms_keep_a_known_life() {
+         let life = |v: Value| clean_rules(Some(&v)).life;
+@@ -7211,6 +7262,42 @@ pub(crate) mod tests {
+             == 200
+     }
+ 
++    #[test]
++    fn a_code_gives_a_new_password_once() {
++        let api = api();
++        let s = signup(&api, "Axel_99", "simple");
++        let key = s["key"].as_str().unwrap();
++        let ask = |pw: &str| account(&api, "recovery", json!({"key": key, "password": pw}));
++        assert_eq!(ask("wrong!").status, 401);
++        let old = json_of(ask("simple"))["code"].as_str().unwrap().to_string();
++        let code = json_of(ask("simple"))["code"].as_str().unwrap().to_string();
++        assert_eq!((code.len(), code == old), (20, false));
++        let recover = |user: &str, code: &str, pw: &str| {
++            let body = json!({"username": user, "code": code, "new_password": pw});
++            account(&api, "recover", body)
++        };
++        assert_eq!(recover("Axel_99", &old, "another").status, 401, "replaced");
++        assert_eq!(recover("Nobody", &code, "another").status, 401);
++        assert_eq!(recover("Axel_99", &code, "x").status, 400);
++        assert_eq!(
++            login(&api, "Axel_99", "simple").status,
++            200,
++            "nothing changed"
++        );
++        // typed without the dashes, in small letters
++        let typed = code.replace('-', " ").to_lowercase();
++        let back = json_of(recover("axel_99", &typed, "another"));
++        assert_eq!((&back["id"], &back["username"]), (&s["id"], &s["username"]));
++        assert_eq!(login(&api, "Axel_99", "simple").status, 401);
++        assert_eq!(login(&api, "Axel_99", "another").status, 200);
++        let info = |key: &str| {
++            api.handle(req("GET", &format!("/v1/account?key={key}"), Value::Null))
++                .status
++        };
++        assert_eq!((info(key), info(back["key"].as_str().unwrap())), (401, 200));
++        assert_eq!(recover("Axel_99", &code, "thirdone").status, 401, "used up");
++    }
++
+     #[test]
+     fn register_login_and_username_rules() {
+         let api = api();
+diff --git a/src/api/accounts.rs b/src/api/accounts.rs
+index e6255ba..d979dbd 100644
+--- a/src/api/accounts.rs
++++ b/src/api/accounts.rs
+@@ -72,6 +72,12 @@ fn link_code() -> String {
+     out
+ }
+ 
++/// A recovery code as typed: only its letters and digits count.
++fn plain_code(typed: &str) -> String {
++    let c = typed.chars().filter(char::is_ascii_alphanumeric);
++    c.map(|c| c.to_ascii_uppercase()).collect()
++}
++
+ #[derive(Clone, Copy, Debug)]
+ struct Strikes {
+     fails: u32,
+@@ -232,6 +238,8 @@ impl Api {
+                 })
+             }
+             "password" => self.account_password(req, v),
++            "recovery" => self.account_recovery(req, v),
++            "recover" => self.account_recover(req, v),
+             "link_code" => self.account_link_code(req, v),
+             "logout" | "logout_all" => {
+                 let s = &self.store;
+@@ -321,6 +329,28 @@ impl Api {
+         session(&a, key)
+     }
+ 
++    /// The request carries the password of account `id`.
++    fn right_password(
++        &self,
++        req: &Request,
++        v: &Value,
++        id: u64,
++        name: &str,
++    ) -> Result<(), Response> {
++        let user = name.to_ascii_lowercase();
++        lock(&self.logins)
++            .check_at(&user, req.ip, Instant::now())
++            .map_err(locked_out)?;
++        let typed = field(v, "password", rugen_proto::account::PASSWORD_MAX).unwrap_or("");
++        let phc = db(self.store.password_of(id))?;
++        if !password::verify_account(typed, phc.as_deref()) {
++            lock(&self.logins).fail_at(&user, req.ip, Instant::now());
++            return Err(err(401, "WRONG PASSWORD"));
++        }
++        lock(&self.logins).success(&user);
++        Ok(())
++    }
++
+     /// Change the password (the current one is required): every other key
+     /// of the account is revoked; this device gets a fresh one.
+     fn account_password(&self, req: &Request, v: &Value) -> Res {
+@@ -328,21 +358,11 @@ impl Api {
+         let Some(username) = a.username.clone() else {
+             return Err(err(409, "THIS ACCOUNT HAS NO PASSWORD YET: CLAIM IT FIRST"));
+         };
+-        let user = username.to_ascii_lowercase();
+-        lock(&self.logins)
+-            .check_at(&user, req.ip, Instant::now())
+-            .map_err(locked_out)?;
+         let new = field(v, "new_password", 1024).unwrap_or("");
+         if let Some(e) = password_error(new) {
+             return Err(err(400, e));
+         }
+-        let old = field(v, "password", rugen_proto::account::PASSWORD_MAX).unwrap_or("");
+-        let phc = db(self.store.password_of(a.id))?;
+-        if !password::verify_account(old, phc.as_deref()) {
+-            lock(&self.logins).fail_at(&user, req.ip, Instant::now());
+-            return Err(err(401, "WRONG PASSWORD"));
+-        }
+-        lock(&self.logins).success(&user);
++        self.right_password(req, v, a.id, &username)?;
+         let phc = hash(new)?;
+         // one transaction: no old key outlives the new password
+         let key = db(self.store.replace_password(a.id, &phc, true))?.unwrap_or_default();
+@@ -353,6 +373,56 @@ impl Api {
+         session(&a, key)
+     }
+ 
++    /// `POST /v1/account/recovery {key, password}` → `{code}`: a code that
++    /// gives the account a new password without the old one. It is told
++    /// once; asking again replaces it.
++    fn account_recovery(&self, req: &Request, v: &Value) -> Res {
++        let a = self.me(req, v)?;
++        let Some(username) = &a.username else {
++            return Err(err(409, "THIS ACCOUNT HAS NO PASSWORD YET: CLAIM IT FIRST"));
++        };
++        self.right_password(req, v, a.id, username)?;
++        let code = [(); 3].map(|()| link_code()).join("-");
++        db(self.store.set_recovery(a.id, &plain_code(&code)))?;
++        log::info!("accounts: {} has a new recovery code", a.id);
++        ok(&json!({ "code": code }))
++    }
++
++    /// `POST /v1/account/recover {username, code, new_password}`: like a
++    /// login. The code is used up and every other device logged out.
++    fn account_recover(&self, req: &Request, v: &Value) -> Res {
++        const WRONG_CODE: &str = "WRONG USERNAME OR CODE";
++        let username = field(v, "username", 64).unwrap_or("");
++        let user = username.to_ascii_lowercase();
++        lock(&self.logins)
++            .check_at(&user, req.ip, Instant::now())
++            .map_err(locked_out)?;
++        let new = field(v, "new_password", 1024).unwrap_or("");
++        if let Some(e) = password_error(new) {
++            return Err(err(400, e));
++        }
++        // (hashed first: an unknown name takes as long as a wrong code)
++        let phc = hash(new)?;
++        let code = plain_code(field(v, "code", 64).unwrap_or(""));
++        let id = match username_error(username) {
++            None => db(self.store.credentials(username))?.map(|c| c.0),
++            Some(_) => None,
++        };
++        let key = match id {
++            Some(id) => db(self.store.recover(id, &code, &phc))?.map(|k| (id, k)),
++            None => None,
++        };
++        let Some((id, key)) = key else {
++            lock(&self.logins).fail_at(&user, req.ip, Instant::now());
++            return Err(err(401, WRONG_CODE));
++        };
++        lock(&self.logins).success(&user);
++        let a = db(self.store.by_id(id))?.ok_or_else(|| err(401, WRONG_CODE))?;
++        self.note_seen(id);
++        log::info!("accounts: {id} has a new password by its recovery code");
++        session(&a, key)
++    }
++
+     /// `POST /v1/account/link_code {key}` → `{code, expires_at, expires_in}`:
+     /// a code for the website, valid [`LINK_TTL`]; asking again replaces
+     /// the account's previous code.
+diff --git a/src/main.rs b/src/main.rs
+index a978104..b5ac91f 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -127,6 +127,7 @@ mod matchup;
+ mod packages;
+ mod password;
+ mod pkg_r2;
++mod progress;
+ mod relay;
+ mod resim;
+ mod s3;
+diff --git a/src/progress.rs b/src/progress.rs
+new file mode 100644
+index 0000000..ad996ba
+--- /dev/null
++++ b/src/progress.rs
+@@ -0,0 +1,362 @@
++//! A player's level, challenges and prizes. Nothing of it is stored: it is
++//! reckoned from the matches the server settled, so it cannot drift, be lost
++//! or be claimed twice. The rules below are for all matches, past ones too:
++//! changing them changes what everybody has.
++
++use std::collections::{BTreeMap, HashMap, HashSet};
++
++use serde_json::{Value, json};
++
++/// A settled match, as one of its players had it.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct Fight {
++    /// When it began (seconds).
++    pub at: u64,
++    pub foe: u64,
++    pub ranked: bool,
++    pub won: bool,
++    /// This player left it.
++    pub fled: bool,
++}
++
++const DAY: u64 = 86_400;
++/// The day turns at midnight in Brasília (UTC-3, no summer time).
++const DAY_FROM: u64 = 3 * 3600;
++/// The first of January 1970 was a Thursday; weeks begin on Monday.
++const WEEK_FROM: u64 = 3;
++/// Matches with the same opponent that count in one day.
++const SAME_FOE: u32 = 5;
++const TOP_LEVEL: u32 = 99;
++
++fn day(at: u64) -> u64 {
++    at.saturating_sub(DAY_FROM) / DAY
++}
++
++fn week(day: u64) -> u64 {
++    (day + WEEK_FROM) / 7
++}
++
++fn worth(f: &Fight) -> u32 {
++    match (f.ranked, f.won) {
++        (true, true) => 120,
++        (true, false) => 50,
++        (false, true) => 80,
++        (false, false) => 40,
++    }
++}
++
++/// XP from `level` to the next one.
++fn step(level: u32) -> u32 {
++    200 + 50 * (level - 1)
++}
++
++/// The level of `xp`, how far into it, and what it takes.
++fn level(mut xp: u32) -> (u32, u32, u32) {
++    let mut at = 1;
++    while at < TOP_LEVEL && xp >= step(at) {
++        xp -= step(at);
++        at += 1;
++    }
++    (at, xp.min(step(at)), step(at))
++}
++
++/// What the matches of a day or of a week add up to.
++#[derive(Default)]
++struct Tally {
++    fights: u32,
++    won: u32,
++    ranked: u32,
++    ranked_won: u32,
++    foes: HashSet<u64>,
++    row: u32,
++    best_row: u32,
++}
++
++impl Tally {
++    fn add(&mut self, f: &Fight) {
++        self.fights += 1;
++        self.won += u32::from(f.won);
++        self.ranked += u32::from(f.ranked);
++        self.ranked_won += u32::from(f.ranked && f.won);
++        self.foes.insert(f.foe);
++        self.row = if f.won { self.row + 1 } else { 0 };
++        self.best_row = self.best_row.max(self.row);
++    }
++
++    fn of(&self, what: &str) -> u32 {
++        match what {
++            "fight" => self.fights,
++            "win" => self.won,
++            "ranked" => self.ranked,
++            "ranked_win" => self.ranked_won,
++            "foes" => self.foes.len() as u32,
++            "row" => self.best_row,
++            _ => 0,
++        }
++    }
++}
++
++/// What to do, how often, and the XP for it.
++type Challenge = (&'static str, u32, u32);
++
++/// One of each line every day.
++const DAILY: [[Challenge; 3]; 3] = [
++    [("fight", 3, 100), ("foes", 2, 100), ("fight", 5, 120)],
++    [("win", 1, 120), ("win", 3, 160), ("row", 2, 160)],
++    [
++        ("ranked", 1, 120),
++        ("ranked", 3, 160),
++        ("ranked_win", 1, 160),
++    ],
++];
++const WEEKLY: [Challenge; 3] = [("fight", 15, 500), ("win", 8, 500), ("foes", 4, 500)];
++
++fn daily(day: u64) -> [Challenge; 3] {
++    [0, 1, 2].map(|i| DAILY[i][((day + i as u64 * (day / 3 + 1)) % 3) as usize])
++}
++
++fn weekly(week: u64) -> Challenge {
++    WEEKLY[(week % 3) as usize]
++}
++
++/// What a player needs for a prize of the card, and how much of it.
++const PRIZES: [(&str, &str, &str, u32); 16] = [
++    ("back", "bolts", "level", 2),
++    ("frame", "steel", "level", 3),
++    ("color", "gold", "level", 4),
++    ("back", "grid", "level", 6),
++    ("frame", "blades", "level", 8),
++    ("color", "aurora", "level", 10),
++    ("back", "eclipse", "level", 12),
++    ("title", "veteran", "level", 15),
++    ("color", "plasma", "wins", 25),
++    ("title", "centurion", "wins", 100),
++    ("frame", "storm", "row", 5),
++    ("title", "unstoppable", "row", 10),
++    ("color", "royal", "rating", 1600),
++    ("title", "elite", "rating", 1800),
++    ("title", "disciplined", "weeks", 4),
++    ("frame", "crown", "season", 10),
++];
++
++/// What the account itself knows.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct Facts {
++    pub best_rating: i32,
++    /// Best place at the end of a season.
++    pub best_place: Option<u32>,
++}
++
++#[derive(Clone, Debug)]
++pub struct Progress {
++    pub xp: u32,
++    pub level: u32,
++    into: u32,
++    need: u32,
++    today: [(Challenge, u32); 3],
++    this_week: (Challenge, u32),
++    now: u64,
++    wins: u32,
++    row: u32,
++    weeks: u32,
++    facts: Facts,
++}
++
++impl Progress {
++    /// From all matches of a player, the oldest first.
++    pub fn of(fights: &[Fight], facts: Facts, now: u64) -> Progress {
++        let mut same: HashMap<(u64, u64), u32> = HashMap::new();
++        let (mut days, mut weeks) = (BTreeMap::<u64, Tally>::new(), BTreeMap::<u64, Tally>::new());
++        let (mut xp, mut wins, mut row, mut best_row) = (0u32, 0, 0, 0);
++        for f in fights {
++            let d = day(f.at);
++            let met = same.entry((d, f.foe)).or_default();
++            *met += 1;
++            if f.ranked {
++                row = if f.won { row + 1 } else { 0 };
++                best_row = best_row.max(row);
++            }
++            if f.fled || *met > SAME_FOE {
++                continue;
++            }
++            wins += u32::from(f.won);
++            xp = xp.saturating_add(worth(f));
++            days.entry(d).or_default().add(f);
++            weeks.entry(week(d)).or_default().add(f);
++        }
++        for (d, t) in &days {
++            let done = daily(*d).into_iter().filter(|c| t.of(c.0) >= c.1);
++            xp = xp.saturating_add(done.map(|c| c.2).sum());
++        }
++        let mut full_weeks = 0;
++        for (w, t) in &weeks {
++            let c = weekly(*w);
++            if t.of(c.0) >= c.1 {
++                xp = xp.saturating_add(c.2);
++                full_weeks += 1;
++            }
++        }
++        let (today, this) = (day(now), week(day(now)));
++        let count = |t: Option<&Tally>, c: Challenge| (c, t.map_or(0, |t| t.of(c.0)).min(c.1));
++        let (level, into, need) = level(xp);
++        Progress {
++            xp,
++            level,
++            into,
++            need,
++            today: daily(today).map(|c| count(days.get(&today), c)),
++            this_week: count(weeks.get(&this), weekly(this)),
++            now,
++            wins,
++            row: best_row,
++            weeks: full_weeks,
++            facts,
++        }
++    }
++
++    /// How much of a prize's need there is, and whether that is enough.
++    fn has(&self, need: &str, n: u32) -> (u32, bool) {
++        if need == "season" {
++            let place = self.facts.best_place.unwrap_or(0);
++            return (place, (1..=n).contains(&place));
++        }
++        let now = match need {
++            "level" => self.level,
++            "wins" => self.wins,
++            "row" => self.row,
++            "rating" => self.facts.best_rating.max(0) as u32,
++            "weeks" => self.weeks,
++            _ => 0,
++        };
++        (now, now >= n)
++    }
++
++    /// This look may be on the player's card.
++    pub fn allows(&self, kind: &str, name: &str) -> bool {
++        let prize = PRIZES.iter().find(|p| (p.0, p.1) == (kind, name));
++        prize.is_none_or(|p| self.has(p.2, p.3).1)
++    }
++
++    pub fn json(&self) -> Value {
++        let challenge = |&((what, n, xp), now): &(Challenge, u32)| json!({ "what": what, "n": n, "now": now, "xp": xp });
++        let prizes = PRIZES.iter().map(|&(kind, name, need, n)| {
++            let (now, have) = self.has(need, n);
++            json!({ "kind": kind, "name": name, "need": need, "n": n, "now": now, "have": have })
++        });
++        let since = self.now.saturating_sub(DAY_FROM);
++        let days_left = 6 - (since / DAY + WEEK_FROM) % 7;
++        json!({
++            "xp": self.xp,
++            "level": self.level,
++            "into": self.into,
++            "need": self.need,
++            "daily": self.today.iter().map(challenge).collect::<Vec<_>>(),
++            "weekly": challenge(&self.this_week),
++            "day_left": DAY - since % DAY,
++            "week_left": days_left * DAY + DAY - since % DAY,
++            "prizes": prizes.collect::<Vec<_>>(),
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Tuesday, 29 December 2026, 12:00 in Brasília.
++    const NOON: u64 = 1_798_556_400;
++
++    fn fight(at: u64, foe: u64, ranked: bool, won: bool) -> Fight {
++        Fight {
++            at,
++            foe,
++            ranked,
++            won,
++            fled: false,
++        }
++    }
++
++    #[test]
++    fn levels_take_more_and_more() {
++        assert_eq!(level(0), (1, 0, 200));
++        assert_eq!(level(199), (1, 199, 200));
++        assert_eq!(level(200), (2, 0, 250));
++        assert_eq!(level(450), (3, 0, 300));
++        let (top, into, need) = level(u32::MAX);
++        assert_eq!((top, into), (TOP_LEVEL, need));
++    }
++
++    #[test]
++    fn days_and_weeks_turn_at_midnight_in_brasilia() {
++        let midnight = NOON + 12 * 3600;
++        assert_eq!(day(midnight), day(NOON) + 1);
++        assert_eq!(day(midnight - 1), day(NOON));
++        // Tuesday to Sunday are one week, Monday begins the next
++        assert_eq!(week(day(NOON + 5 * DAY)), week(day(NOON)));
++        assert_eq!(week(day(NOON + 6 * DAY)), week(day(NOON)) + 1);
++        assert_eq!(week(day(NOON - DAY)), week(day(NOON)));
++        assert_eq!(week(day(NOON - 2 * DAY)), week(day(NOON)) - 1);
++        let v = Progress::of(&[], Facts::default(), NOON).json();
++        assert_eq!(v["day_left"], 12 * 3600);
++        assert_eq!(v["week_left"], 5 * DAY + 12 * 3600);
++    }
++
++    #[test]
++    fn every_day_has_three_different_challenges() {
++        let mut seen = HashSet::new();
++        for d in 0..30 {
++            let c = daily(d);
++            let what: HashSet<_> = c.iter().map(|c| (c.0, c.1)).collect();
++            assert_eq!(what.len(), 3);
++            seen.insert(c);
++        }
++        assert!(seen.len() >= 6, "{}", seen.len());
++    }
++
++    #[test]
++    fn fights_and_challenges_give_xp_once() {
++        let old = NOON - 40 * DAY;
++        let one = Progress::of(&[fight(old, 7, false, true)], Facts::default(), NOON);
++        let extra: u32 = daily(day(old))
++            .iter()
++            .filter(|c| matches!((c.0, c.1), ("win" | "fight", 1)))
++            .map(|c| c.2)
++            .sum();
++        assert_eq!(one.xp, 80 + extra);
++        assert_eq!(one.today.map(|t| t.1), [0; 3]);
++        // leaving gives nothing; the same friend counts five times a day
++        let mut f = fight(old, 7, true, false);
++        f.fled = true;
++        assert_eq!(Progress::of(&[f], Facts::default(), NOON).xp, 0);
++        let many = |n| Progress::of(&vec![fight(old, 7, false, true); n], Facts::default(), NOON);
++        assert_eq!(many(5).xp, many(50).xp);
++        assert_eq!(many(50).wins, 5);
++    }
++
++    #[test]
++    fn prizes_open_with_what_they_ask_for() {
++        let none = Progress::of(&[], Facts::default(), NOON);
++        assert!(none.allows("color", "neon") && none.allows("title", "none"));
++        for p in PRIZES {
++            assert!(!none.allows(p.0, p.1), "{}", p.1);
++        }
++        let facts = Facts {
++            best_rating: 1650,
++            best_place: Some(3),
++        };
++        let row: Vec<Fight> = (0..5)
++            .map(|i| fight(NOON + i, 50 + i, true, true))
++            .collect();
++        let p = Progress::of(&row, facts, NOON + 10);
++        for (kind, name, open) in [
++            ("color", "royal", true),
++            ("title", "elite", false),
++            ("frame", "crown", true),
++            ("frame", "storm", true),
++            ("title", "unstoppable", false),
++            ("back", "bolts", true),
++        ] {
++            assert_eq!(p.allows(kind, name), open, "{name}");
++        }
++    }
++}
+diff --git a/src/store.rs b/src/store.rs
+index 3a0beb9..e9d5fa8 100644
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
+ use serde::Deserialize;
+ 
+ use crate::elo;
++use crate::progress::{Facts, Fight, Progress};
+ 
+ pub type DbResult<T> = rusqlite::Result<T>;
+ 
+@@ -1189,6 +1190,43 @@ impl Store {
+         self.write(move |d| d.set_card(id, &card))
+     }
+ 
++    /// Its level, challenges and prizes.
++    pub fn progress(&self, a: &Account) -> DbResult<Progress> {
++        let (id, best_rating) = (a.id, a.best_rating);
++        let (fights, best_place) = self.read(|d| Ok((d.fights(id)?, d.best_place(id)?)))?;
++        let facts = Facts {
++            best_rating,
++            best_place,
++        };
++        Ok(Progress::of(&fights, facts, now()))
++    }
++
++    pub fn has_recovery(&self, id: u64) -> DbResult<bool> {
++        self.read(|d| Ok(d.recovery(id)?.is_some()))
++    }
++
++    /// Keep `code` as the one that opens account `id` without its password.
++    pub fn set_recovery(&self, id: u64, code: &str) -> DbResult<()> {
++        let hash = key_hash(code);
++        self.write(move |d| d.set_recovery(id, Some(&hash)))
++    }
++
++    /// The code of account `id` for a new password, in one transaction: the
++    /// code is gone, every key too, and this device gets a new one. `None`:
++    /// not its code.
++    pub fn recover(&self, id: u64, code: &str, phc: &str) -> DbResult<Option<String>> {
++        let (hash, phc) = (key_hash(code), phc.to_string());
++        self.write(move |d| {
++            if d.recovery(id)?.is_none_or(|h| h != hash) {
++                return Ok(None);
++            }
++            d.set_recovery(id, None)?;
++            d.set_password(id, &phc)?;
++            d.revoke_all(id)?;
++            d.issue_key(id).map(Some)
++        })
++    }
++
+     /// Ranked matches this player won in a row, up to the latest (like the
+     /// wins of its profile, which only ranked ones count for).
+     pub fn streak(&self, id: u64) -> DbResult<u32> {
+@@ -1499,6 +1537,10 @@ impl Db<'_> {
+             "CREATE TABLE IF NOT EXISTS player_cards (
+                  account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+                  card TEXT NOT NULL
++             );
++             CREATE TABLE IF NOT EXISTS recovery_codes (
++                 account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
++                 hash TEXT NOT NULL
+              );",
+         )
+     }
+@@ -1511,6 +1553,57 @@ impl Db<'_> {
+         Ok(card.unwrap_or_default())
+     }
+ 
++    /// Settled matches of a player, the oldest first.
++    fn fights(&self, id: u64) -> DbResult<Vec<Fight>> {
++        let mut q = self.conn.prepare_cached(
++            "SELECT created, p1, p2, ranked, winner, fled FROM matches
++             WHERE (p1 = ?1 OR p2 = ?1) AND p1 <> p2 AND winner IS NOT NULL AND disputed = 0
++             ORDER BY created, id",
++        )?;
++        let me = id as i64;
++        let one = |r: &Row<'_>| {
++            let [p1, p2] = [r.get::<_, i64>(1)?, r.get(2)?];
++            Ok(Fight {
++                at: r.get::<_, i64>(0)?.max(0) as u64,
++                foe: if p1 == me { p2 } else { p1 } as u64,
++                ranked: r.get(3)?,
++                won: r.get::<_, i64>(4)? == me,
++                fled: r.get::<_, Option<i64>>(5)? == Some(me),
++            })
++        };
++        q.query_map([me], one)?.collect()
++    }
++
++    /// Its best place at the end of a season.
++    fn best_place(&self, id: u64) -> DbResult<Option<u32>> {
++        self.conn
++            .prepare_cached("SELECT MIN(rank) FROM season_results WHERE account = ?1")?
++            .query_row([id as i64], |r| r.get(0))
++    }
++
++    fn recovery(&self, id: u64) -> DbResult<Option<String>> {
++        self.conn
++            .prepare_cached("SELECT hash FROM recovery_codes WHERE account = ?1")?
++            .query_row([id as i64], |r| r.get(0))
++            .optional()
++    }
++
++    fn set_recovery(&self, id: u64, hash: Option<&str>) -> DbResult<()> {
++        match hash {
++            Some(h) => self
++                .conn
++                .prepare_cached(
++                    "INSERT OR REPLACE INTO recovery_codes (account, hash) VALUES (?1, ?2)",
++                )?
++                .execute(params![id as i64, h])?,
++            None => self
++                .conn
++                .prepare_cached("DELETE FROM recovery_codes WHERE account = ?1")?
++                .execute([id as i64])?,
++        };
++        Ok(())
++    }
++
+     fn set_card(&self, id: u64, card: &str) -> DbResult<()> {
+         self.conn
+             .prepare_cached("INSERT OR REPLACE INTO player_cards (account, card) VALUES (?1, ?2)")?

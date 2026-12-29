@@ -81,6 +81,16 @@ As mudanças no servidor ficam em `patches/`:
   texto escrito por um jogador chega a outro. `GET /v1/card/{conta}` devolve
   `profile`, `card` e `streak` (vitórias seguidas no ranked). Fica na tabela
   `player_cards`, criada na primeira abertura, e entra no backup.
+- `0015`: níveis e recuperação de senha. `GET /v1/progress?key=` devolve XP,
+  nível, três desafios do dia, um da semana e os prêmios do cartão. Nada disso é
+  guardado: `progress.rs` calcula tudo das partidas decididas, então mudar uma
+  regra muda também o passado de todos. O dia vira à meia-noite de Brasília, só
+  as 5 primeiras lutas do dia com o mesmo adversário contam, e quem foge não
+  ganha. `POST /v1/card` recusa prêmio que o jogador ainda não tem.
+  `POST /v1/account/recovery` (`key`, `password`) cria um código, mostrado uma vez
+  e guardado só como SHA-256; `POST /v1/account/recover` (`username`, `code`,
+  `new_password`) troca a senha, gasta o código e sai dos outros aparelhos, com o
+  mesmo limite de tentativas do login. `/health` leva `recovery: true`.
 
 ## Windows e Linux
 
@@ -103,6 +113,10 @@ Os jogadores entram de quatro jeitos:
 - **Mesma rede**: só o Wi-Fi ou o cabo.
 
 O endereço novo a cada início (abaixo) só é publicado nos modos Túnel e Para todos.
+
+**Nova senha para um jogador** cria uma senha provisória para quem perdeu a senha e
+o código (`rugen-server --reset-password`), com o servidor ligado ou não. O app do
+Android ainda não tem esse botão.
 
 O programa se atualiza sozinho (`desktop/src/update.rs`): ao abrir e a cada 6
 horas lê `desktop.txt` na release `desktop` (versão, SHA-256 e tamanho de cada

@@ -20,6 +20,8 @@ enum Finished {
     Staged(Info),
     Restored(Info),
     Deleted,
+    /// A player's new password.
+    Password { name: String, temp: Option<String> },
     Failed(Problem),
 }
 
@@ -33,6 +35,9 @@ enum Dialog {
     Say { title: String, text: String },
     Restore(Info),
     Delete { typed: String },
+    /// Whose password to replace, then the new one.
+    Whose { typed: String },
+    Password { name: String, temp: String },
     Close,
     Update(String),
 }
@@ -283,6 +288,10 @@ impl App {
                 }
                 self.save();
                 self.say(t("restore_done"), t("restore_done_body"));
+            }
+            Finished::Password { name, temp: Some(temp) } => self.dialog = Some(Dialog::Password { name, temp }),
+            Finished::Password { name, temp: None } => {
+                self.say("Conta não encontrada", &format!("Ninguém se chama {name} neste servidor. Confira o nome com o jogador."));
             }
             Finished::Deleted => self.say(t("delete_done"), t("delete_done_body")),
             Finished::Failed(p) => {
@@ -625,6 +634,11 @@ impl App {
                     self.dialog = Some(Dialog::Delete { typed: String::new() });
                 }
             });
+            let size = vec2(ui.available_width(), 42.0);
+            let known = free && self.dialog.is_none() && self.data().exists();
+            if slab_sized(ui, "Nova senha para um jogador", Paint::Slate, size, known).clicked() {
+                self.dialog = Some(Dialog::Whose { typed: String::new() });
+            }
             if !free {
                 note(ui, t("data_busy"));
             } else if !still {
@@ -744,6 +758,18 @@ impl App {
                     let body = tf(key, &[&info.name, &format!("{d:02}/{m:02}/{y}")]);
                     (t("restore_title"), body, Some(t("restore_go")), Paint::Primary)
                 }
+                Dialog::Whose { .. } => (
+                    "Nova senha para um jogador",
+                    "Digite o usuário dele. A senha antiga para de valer e ele sai de todos os aparelhos. Confirme antes que é mesmo o dono da conta.".to_string(),
+                    Some("Criar senha"),
+                    Paint::Primary,
+                ),
+                Dialog::Password { name, temp } => (
+                    "Senha provisória",
+                    format!("Usuário: {name}\nSenha: {temp}\n\nMande só para esse jogador. Ela não aparece de novo aqui."),
+                    Some("Copiar e fechar"),
+                    Paint::Primary,
+                ),
                 Dialog::Delete { .. } => (
                     t("delete_title"),
                     tf("delete_ask", &[t("delete_word")]),
@@ -773,6 +799,10 @@ impl App {
                 ui.add(TextEdit::singleline(typed).margin(vec2(10.0, 8.0)).desired_width(f32::INFINITY));
                 can = typed.trim() == t("delete_word");
             }
+            if let Dialog::Whose { typed } = &mut dialog {
+                ui.add(TextEdit::singleline(typed).char_limit(16).margin(vec2(10.0, 8.0)).desired_width(f32::INFINITY));
+                can = !typed.trim().is_empty();
+            }
             ui.add_space(6.0);
             let Some(go) = go else {
                 keep = !slab(ui, t("ok"), Paint::Primary, 44.0, true).clicked();
@@ -780,7 +810,10 @@ impl App {
             };
             ui.horizontal(|ui| {
                 let size = vec2((ui.available_width() - 10.0) / 2.0, 44.0);
-                keep = !slab_sized(ui, t("cancel"), Paint::Slate, size, true).clicked();
+                // (the password changed already)
+                let done = matches!(dialog, Dialog::Password { .. });
+                let no = if done { "Fechar" } else { t("cancel") };
+                keep = !slab_sized(ui, no, Paint::Slate, size, true).clicked();
                 slab_sized(ui, go, paint, size, can).clicked()
             })
             .inner
@@ -790,6 +823,11 @@ impl App {
                 Dialog::Restore(info) => {
                     self.run(move |data| data.install().map(|()| Finished::Restored(info)));
                 }
+                Dialog::Whose { typed } => {
+                    let name = typed.trim().to_string();
+                    self.run(move |data| data.reset_password(&name).map(|temp| Finished::Password { name, temp }));
+                }
+                Dialog::Password { temp, .. } => ctx.copy_text(temp),
                 Dialog::Delete { .. } => self.run(|data| data.delete().map(|()| Finished::Deleted)),
                 Dialog::Close => {
                     self.closing = true;

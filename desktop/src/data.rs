@@ -235,6 +235,25 @@ impl ServerData {
         Ok(())
     }
 
+    /// A temporary password for the account `name`, whose devices are logged
+    /// out; `None`: nobody has that name. The server may be running.
+    pub fn reset_password(&self, name: &str) -> Done<Option<String>> {
+        if !username(name) {
+            return Ok(None);
+        }
+        let done = crate::host::command(&self.server)
+            .args(["--reset-password", name])
+            .current_dir(&self.dir)
+            .env("RUGEN_DATA", &self.dir)
+            .env("RUST_LOG", "error")
+            .output()?;
+        if let Some(temp) = temporary(&String::from_utf8_lossy(&done.stdout)) {
+            return Ok(Some(temp));
+        }
+        let said = String::from_utf8_lossy(&done.stderr).trim().to_string();
+        if said.contains("no account named") { Ok(None) } else { Err(Problem::Other(said)) }
+    }
+
     /// A whole, consistent copy of the database in `from`, made by the server.
     fn copy_database(&self, from: &Path, to: &Path) -> Done<()> {
         let log = self.work.join("backup.log");
@@ -264,6 +283,17 @@ impl ServerData {
         }
         Ok(())
     }
+}
+
+fn username(name: &str) -> bool {
+    let known = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    !name.is_empty() && !name.starts_with('-') && name.len() <= 64 && name.chars().all(known)
+}
+
+/// The password in what `--reset-password` prints.
+fn temporary(said: &str) -> Option<String> {
+    let temp = said.lines().find_map(|l| l.trim().strip_prefix("temporary password: "))?.trim();
+    (!temp.is_empty()).then(|| temp.into())
 }
 
 /// The server's identity: for this user only.
@@ -335,4 +365,18 @@ fn schema(database: &Path) -> io::Result<u32> {
         return Ok(0);
     }
     Ok(u32::from_be_bytes([head[60], head[61], head[62], head[63]]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_password_is_read_from_what_the_server_says() {
+        let said = "password of Axel (account 7) reset; every device was logged out\ntemporary password: c8atgafn9gkb\ngive it";
+        assert_eq!(temporary(said).as_deref(), Some("c8atgafn9gkb"));
+        assert_eq!(temporary("no account named X"), None);
+        assert!(username("Axel_99") && username("a-b"));
+        assert!(["", "--yes", "a b", "é"].iter().all(|n| !username(n)));
+    }
 }
