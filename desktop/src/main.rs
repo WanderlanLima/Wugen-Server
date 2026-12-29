@@ -14,6 +14,7 @@ mod settings;
 mod strike;
 mod text;
 mod ui;
+mod update;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -32,29 +33,39 @@ fn home() -> Option<PathBuf> {
     Some(data.join("wugen-server"))
 }
 
-/// Windows: whatever ends this program ends the ones it started too.
+/// Windows: whatever ends this program ends the ones it started too, but for
+/// the new version it opens last (`together` off).
 #[cfg(windows)]
-fn end_together() {
+fn end_together(together: bool) {
+    use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::System::JobObjects::*;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     // SAFETY: plain calls on a job of our own; its handle stays open on
     // purpose, the system closes it when this program ends
     unsafe {
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        let job = *JOB.get_or_init(|| CreateJobObjectW(std::ptr::null(), std::ptr::null()) as usize) as HANDLE;
         if job.is_null() {
             return;
         }
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if together {
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        }
         SetInformationJobObject(
             job,
             JobObjectExtendedLimitInformation,
             (&raw const info).cast(),
             size_of_val(&info) as u32,
         );
-        AssignProcessToJobObject(job, GetCurrentProcess());
+        if together {
+            AssignProcessToJobObject(job, GetCurrentProcess());
+        }
     }
 }
+
+/// Opened to start the server at once (it ran before an update).
+const HOST: &str = "--host";
 
 fn fail(text: &str) {
     eprintln!("{text}");
@@ -65,13 +76,40 @@ fn fail(text: &str) {
         .show();
 }
 
+/// `--update`: a newer version goes in without a window. What it replaced
+/// goes once this program ended (`--tidy`).
+fn update_only(lock: std::io::Result<std::fs::File>) -> i32 {
+    match update::Updater::once() {
+        Ok(None) => println!("Wugen Server {}: é a versão mais nova.", env!("CARGO_PKG_VERSION")),
+        Ok(Some(exe)) => {
+            println!("Wugen Server atualizado.");
+            drop(lock);
+            #[cfg(windows)]
+            end_together(false);
+            let _ = std::process::Command::new(exe).arg("--tidy").env_remove("WUGEN_SERVER_VERSION").spawn();
+        }
+        Err(e) => {
+            eprintln!("Wugen Server: {e}");
+            return 1;
+        }
+    }
+    0
+}
+
 fn main() {
     if std::env::args().any(|a| a == "--version") {
         println!("Wugen Server {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if std::env::args().any(|a| a == "--tidy") {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
+            update::tidy(dir);
+        }
+        return;
+    }
     #[cfg(windows)]
-    end_together();
+    end_together(true);
     let Some(home) = home() else {
         return fail("Não encontrei a pasta do usuário.");
     };
@@ -85,6 +123,9 @@ fn main() {
         Ok(Ok(())) => {}
         other => eprintln!("lock: {other:?}"),
     }
+    if std::env::args().any(|a| a == "--update") {
+        std::process::exit(update_only(lock));
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Wugen Server")
@@ -94,8 +135,29 @@ fn main() {
             .with_icon(strike::icon(64)),
         ..Default::default()
     };
-    let run = eframe::run_native("Wugen Server", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc, &home)))));
+    let next = ui::Next::default();
+    let told = next.clone();
+    let host = std::env::args().any(|a| a == HOST);
+    let run = eframe::run_native(
+        "Wugen Server",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, &home, told, host)))),
+    );
     if let Err(e) = run {
         fail(&format!("Não consegui abrir a janela: {e}"));
+    }
+    // a new version took this one's place
+    let next = next.lock().ok().and_then(|mut n| n.take());
+    if let Some((exe, host)) = next {
+        drop(lock);
+        #[cfg(windows)]
+        end_together(false);
+        let mut open = std::process::Command::new(exe);
+        if host {
+            open.arg(HOST);
+        }
+        if let Err(e) = open.spawn() {
+            fail(&format!("O Wugen Server foi atualizado, mas não consegui abrir de novo: {e}"));
+        }
     }
 }

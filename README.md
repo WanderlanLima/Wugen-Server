@@ -104,6 +104,14 @@ Os jogadores entram de quatro jeitos:
 
 O endereço novo a cada início (abaixo) só é publicado nos modos Túnel e Para todos.
 
+O programa se atualiza sozinho (`desktop/src/update.rs`): ao abrir e a cada 6
+horas lê `desktop.txt` na release `desktop` (versão, SHA-256 e tamanho de cada
+arquivo), baixa o do seu sistema, confere e troca os arquivos da própria pasta
+quando nenhum servidor está ligado. Com o servidor no ar, espera ele parar ou o
+botão **Atualizar agora**. Só um número maior em `desktop/Cargo.toml` conta como
+versão nova: suba-o a cada envio que deva chegar a quem já tem o programa.
+`wugen-server --update` atualiza sem abrir a janela.
+
 `scripts/build-desktop.sh` compila para o sistema em que roda (x86_64; com `32`,
 para computadores de 32 bits, i686) e deixa o arquivo em `dist/`. O GitHub Actions (`desktop.yml`) faz isso nos dois sistemas a
 cada envio para a `main` e publica em `releases/download/desktop/`. A página de

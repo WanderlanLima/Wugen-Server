@@ -55,6 +55,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
@@ -63,4 +64,14 @@ jobs:
             gh release create desktop --prerelease --target "$GITHUB_SHA" \
               --title "Wugen Server para Windows e Linux" \
               --notes "Compilação mais recente da main. 64 bits (x86_64) e 32 bits (i686)."
-          gh release upload desktop Wugen-Server-Windows{,-32bits}.zip Wugen-Server-Linux{,-32bits}.tar.gz --clobber
+          files=$(echo Wugen-Server-Windows{,-32bits}.zip Wugen-Server-Linux{,-32bits}.tar.gz)
+          gh release upload desktop $files --clobber
+          # what the programs out there read to update themselves: last, so
+          # that it never announces a file that is not there yet
+          {
+            sed -n 's/^version = "\(.*\)"/version \1/p' desktop/Cargo.toml | head -1
+            for f in $files; do
+              echo "$(sha256sum "$f" | cut -d' ' -f1) $(stat -c %s "$f") $f"
+            done
+          } | tee desktop.txt
+          gh release upload desktop desktop.txt --clobber

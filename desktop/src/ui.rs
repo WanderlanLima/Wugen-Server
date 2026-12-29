@@ -7,9 +7,10 @@ use crate::rules::{Balance, LIMITS, LimitSet, Mode, RULES, Rules};
 use crate::settings::{COLORS, Reach, Settings, known_color};
 use crate::strike::{self, Paint, card, choices, mark, note, slab, slab_sized, title};
 use crate::text::{t, tf};
+use crate::update::{State, Updater};
 use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui, vec2};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, channel};
 
 /// How a backup, restore or deletion ended.
@@ -22,11 +23,18 @@ enum Finished {
     Failed(Problem),
 }
 
+/// The program to open when this one ends, and whether it hosts at once.
+pub type Next = Arc<Mutex<Option<(PathBuf, bool)>>>;
+
+/// How long the window says that it opens again.
+const NOTICE: f64 = 4.0;
+
 enum Dialog {
     Say { title: String, text: String },
     Restore(Info),
     Delete { typed: String },
     Close,
+    Update(String),
 }
 
 pub struct App {
@@ -44,6 +52,12 @@ pub struct App {
     /// The button that copied last, and until when it says so.
     copied: Option<(&'static str, f64)>,
     closing: bool,
+    updater: Option<Updater>,
+    next: Next,
+    /// The server stops for an update and comes back after it.
+    again: bool,
+    /// When the notice of the update began.
+    notice: Option<f64>,
 }
 
 fn reach_name(r: Reach) -> &'static str {
@@ -107,19 +121,24 @@ fn invite(reach: Reach, url: &str) -> String {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, home: &Path) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, home: &Path, next: Next, host: bool) -> App {
         strike::setup(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let file = home.join("settings.properties");
         let set = Settings::load(&file);
+        let shared = Shared::new(move || ctx.request_repaint());
         let mut app = App {
+            updater: Updater::start(&shared),
+            next,
+            again: false,
+            notice: None,
             rules: Rules::read(&set.rules),
             port: set.port.to_string(),
             set,
             file,
             data_dir: home.join("rugen"),
             programs: Programs::find(),
-            shared: Shared::new(move || ctx.request_repaint()),
+            shared,
             session: None,
             on_rules: false,
             dialog: None,
@@ -129,6 +148,8 @@ impl App {
         };
         if let Err(e) = app.data().recover() {
             app.say(t("data_failed"), &e.to_string());
+        } else if host {
+            app.start();
         }
         app
     }
@@ -294,7 +315,73 @@ impl App {
                 ui.add_space(18.0);
                 ui.label(RichText::new("SERVER").font(title(17.0)).color(strike::CARMINE));
             });
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.add_space(21.0);
+                note(ui, env!("CARGO_PKG_VERSION"));
+            });
         });
+    }
+
+    /// What there is to say about a newer version.
+    fn update_card(&mut self, ui: &mut Ui, status: &Status) {
+        let state = self.updater.as_ref().map(Updater::state).unwrap_or_default();
+        match state {
+            State::Current => return,
+            State::Fetching(v, pct) => note(ui, &format!("Baixando a versão {v}: {pct}%")),
+            State::Stuck(v, why) => card(ui, &format!("Saiu a versão {v}"), |ui| {
+                note(ui, &why);
+                let size = vec2(ui.available_width(), 42.0);
+                self.copy_button(ui, "update", "Copiar link para baixar", size, Updater::link);
+            }),
+            State::Ready(v) if self.again || status.idle() => {
+                ui.label(RichText::new(format!("Atualizando para a versão {v}. A janela já volta.")).color(strike::GOOD));
+            }
+            State::Ready(v) => card(ui, &format!("Versão {v} pronta"), |ui| {
+                note(ui, "Ela entra sozinha quando o servidor parar.");
+                let can = matches!(status.phase, Phase::Online | Phase::Reconnecting) && self.dialog.is_none();
+                if slab(ui, "Atualizar agora", Paint::Slate, 42.0, can).clicked() {
+                    self.dialog = Some(Dialog::Update(v.clone()));
+                }
+            }),
+        }
+        ui.add_space(6.0);
+    }
+
+    /// Puts a version that is ready in place while nothing goes on here: no
+    /// server, no question, nobody typing.
+    fn update(&mut self, ctx: &egui::Context, status: &Status) {
+        let ready = matches!(self.updater.as_ref().map(Updater::state), Some(State::Ready(_)));
+        let quiet = status.phase == Phase::Stopped || (self.again && status.idle());
+        let busy = self.task.is_some() || self.dialog.is_some() || self.on_rules || self.closing;
+        if !ready || !quiet || busy || ctx.egui_wants_keyboard_input() {
+            self.notice = None;
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let since = *self.notice.get_or_insert(now);
+        if now - since < NOTICE && !self.again {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            return;
+        }
+        self.save();
+        let host = std::mem::take(&mut self.again);
+        match self.updater.as_ref().map(Updater::install) {
+            Some(Ok(exe)) => {
+                if let Ok(mut n) = self.next.lock() {
+                    *n = Some((exe, host));
+                }
+                self.closing = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(Err(e)) => {
+                self.shared.log(format!("update: {e}"));
+                if host {
+                    self.start();
+                }
+            }
+            None => {}
+        }
     }
 
     fn main(&mut self, ui: &mut Ui, status: &Status) {
@@ -314,6 +401,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.set_width(room - left);
                 ui.spacing_mut().item_spacing.x = 10.0;
+                self.update_card(ui, status);
                 self.status_card(ui, status);
                 ui.add_space(6.0);
                 self.data_card(ui, status);
@@ -662,6 +750,15 @@ impl App {
                     Some(t("delete_go")),
                     Paint::Danger,
                 ),
+                Dialog::Update(v) => (
+                    "Parar e atualizar?",
+                    match self.set.reach {
+                        Reach::Tunnel => format!("Quem estiver jogando cai. O servidor volta sozinho na versão {v}, com um endereço novo no túnel."),
+                        _ => format!("Quem estiver jogando cai. O servidor volta sozinho na versão {v}."),
+                    },
+                    Some("Atualizar"),
+                    Paint::Danger,
+                ),
                 Dialog::Close => (
                     "Fechar o Wugen Server?",
                     "O servidor está no ar. Fechar encerra as partidas e desconecta os jogadores.".to_string(),
@@ -697,6 +794,12 @@ impl App {
                 Dialog::Close => {
                     self.closing = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Dialog::Update(_) => {
+                    self.again = true;
+                    if let Some(s) = &self.session {
+                        s.request_stop();
+                    }
                 }
                 Dialog::Say { .. } => {}
             }
@@ -738,6 +841,7 @@ impl eframe::App for App {
             });
         });
         self.dialogs(&ctx);
+        self.update(&ctx, &status);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
