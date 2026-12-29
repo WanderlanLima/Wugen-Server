@@ -76,6 +76,11 @@ As mudanças no servidor ficam em `patches/`:
   conexão, não o que o jogador escreve no cabeçalho. A página de convite aberta
   sem HTTPS mostra só o endereço para colar.
 - `0012`: `--announce` aceita também `http://ip:porta`, para o modo Para todos.
+- `0014`: cartão do jogador. `POST /v1/card` (`key`, `card`) guarda `color`,
+  `back`, `frame` e `title`, só nomes de até 24 letras de `a-z 0-9 _`: nenhum
+  texto escrito por um jogador chega a outro. `GET /v1/card/{conta}` devolve
+  `profile`, `card` e `streak` (vitórias seguidas no ranked). Fica na tabela
+  `player_cards`, criada na primeira abertura, e entra no backup.
 
 ## Windows e Linux
 

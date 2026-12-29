@@ -1,0 +1,182 @@
+diff --git a/src/api.rs b/src/api.rs
+index fefb94c..fed16d6 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -476,6 +476,19 @@ fn body(req: &Request) -> Value {
+     serde_json::from_slice(&req.body).unwrap_or(Value::Null)
+ }
+ 
++/// A player's card as it is kept: names of looks and of a title the game
++/// has. The game draws them; no text of a player's own reaches another.
++fn clean_card(v: &Value) -> Value {
++    let name = |k: &&str| {
++        let n = v[*k].as_str()?;
++        let known = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_';
++        let fine = (1..=24).contains(&n.len()) && n.bytes().all(known);
++        fine.then(|| (k.to_string(), json!(n)))
++    };
++    let kept = ["color", "back", "frame", "title"];
++    Value::Object(kept.iter().filter_map(name).collect())
++}
++
+ /// The account key of a request: the JSON body's `key`, else `?key=`.
+ fn request_key(req: &Request, v: &Value) -> Option<String> {
+     v.get("key")
+@@ -1075,6 +1088,22 @@ impl Api {
+                 self.admin_stats(&req, &v)
+             }
+             ("GET", ["v1", "identity"]) => self.identity(&req),
++            ("POST", ["v1", "card"]) => {
++                let a = self.me(&req, &v)?;
++                let card = clean_card(&v["card"]);
++                db(self.store.set_card(a.id, &card.to_string()))?;
++                ok(&card)
++            }
++            ("GET", ["v1", "card", id]) => {
++                let id = id.parse::<u64>().map_err(|_| err(400, "bad id"))?;
++                let a = db(self.store.by_id(id))?.ok_or_else(|| err(404, "no such player"))?;
++                let card = db(self.store.card(id))?;
++                ok(&json!({
++                    "profile": a.info(),
++                    "card": serde_json::from_str(&card).unwrap_or(json!({})),
++                    "streak": db(self.store.streak(id))?,
++                }))
++            }
+             ("GET", ["v1", "account"]) => self.account(&req, &v, "info"),
+             ("POST", ["v1", "account", op]) => self.account(&req, &v, op),
+             ("POST", ["v1", "admin", "tournament", code, "cancel"]) => {
+@@ -4062,6 +4091,27 @@ pub(crate) mod tests {
+         assert_eq!(clean_rules(None).fighter_size, "normal");
+     }
+ 
++    #[test]
++    fn a_player_has_a_card() {
++        let api = api();
++        let (a, ka) = register(&api);
++        let (b, _) = register(&api);
++        let get = |id: u64| json_of(api.handle(req("GET", &format!("/v1/card/{id}"), Value::Null)));
++        let none = get(a);
++        assert_eq!(none["card"], json!({}));
++        assert_eq!(none["streak"], 0);
++        assert_eq!(none["profile"]["id"], a);
++        let sent = json!({"color": "ember", "back": "rays", "frame": "GOLD!", "title": "x".repeat(25), "note": "hi"});
++        let set =
++            |key: &str| api.handle(req("POST", "/v1/card", json!({"key": key, "card": sent})));
++        assert_eq!(json_of(set(&ka)), json!({"color": "ember", "back": "rays"}));
++        assert_eq!(get(a)["card"], json!({"color": "ember", "back": "rays"}));
++        assert_eq!(set(&"0".repeat(64)).status, 401);
++        assert_eq!(get(b)["card"], json!({}));
++        let gone = api.handle(req("GET", "/v1/card/999999", Value::Null));
++        assert_eq!(gone.status, 404);
++    }
++
+     #[test]
+     fn rooms_keep_a_known_life() {
+         let life = |v: Value| clean_rules(Some(&v)).life;
+diff --git a/src/store.rs b/src/store.rs
+index b75123c..3a0beb9 100644
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -788,6 +788,7 @@ impl Store {
+             let s = Db { conn: &conn };
+             let fresh = s.migrate()?;
+             s.ensure_turn_schema()?;
++            s.ensure_cards()?;
+             if s.meta("season")?.is_none() {
+                 s.set_meta("season", 1)?;
+                 s.set_meta("season_start", now() as i64)?;
+@@ -1178,6 +1179,22 @@ impl Store {
+         self.read(|d| d.by_id(id))
+     }
+ 
++    /// The player's card (JSON; empty: never made one).
++    pub fn card(&self, id: u64) -> DbResult<String> {
++        self.read(|d| d.card(id))
++    }
++
++    pub fn set_card(&self, id: u64, card: &str) -> DbResult<()> {
++        let card = card.to_string();
++        self.write(move |d| d.set_card(id, &card))
++    }
++
++    /// Ranked matches this player won in a row, up to the latest (like the
++    /// wins of its profile, which only ranked ones count for).
++    pub fn streak(&self, id: u64) -> DbResult<u32> {
++        self.read(|d| d.streak(id))
++    }
++
+     pub fn set_profile(
+         &self,
+         id: u64,
+@@ -1476,6 +1493,40 @@ impl Db<'_> {
+         Ok(())
+     }
+ 
++    /// The players' cards: outside [`MIGRATIONS`] like the table above.
++    fn ensure_cards(&self) -> DbResult<()> {
++        self.conn.execute_batch(
++            "CREATE TABLE IF NOT EXISTS player_cards (
++                 account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
++                 card TEXT NOT NULL
++             );",
++        )
++    }
++
++    fn card(&self, id: u64) -> DbResult<String> {
++        let mut q = self
++            .conn
++            .prepare_cached("SELECT card FROM player_cards WHERE account = ?1")?;
++        let card = q.query_row([id as i64], |r| r.get(0)).optional()?;
++        Ok(card.unwrap_or_default())
++    }
++
++    fn set_card(&self, id: u64, card: &str) -> DbResult<()> {
++        self.conn
++            .prepare_cached("INSERT OR REPLACE INTO player_cards (account, card) VALUES (?1, ?2)")?
++            .execute(params![id as i64, card])?;
++        Ok(())
++    }
++
++    fn streak(&self, id: u64) -> DbResult<u32> {
++        let mut q = self.conn.prepare_cached(
++            "SELECT COUNT(*) FROM matches WHERE ranked = 1 AND winner = ?1 AND id > COALESCE(
++                 (SELECT MAX(id) FROM matches
++                  WHERE ranked = 1 AND (p1 = ?1 OR p2 = ?1) AND winner IS NOT NULL AND winner <> ?1), 0)",
++        )?;
++        q.query_row([id as i64], |r| r.get(0))
++    }
++
+     /// P1 and P2 of a match.
+     pub fn match_players(&self, match_id: u64) -> DbResult<Option<[u64; 2]>> {
+         self.conn
+@@ -3240,6 +3291,30 @@ mod tests {
+         assert_eq!(s.rank_of(b).unwrap(), Some(2));
+     }
+ 
++    #[test]
++    fn a_streak_ends_with_a_loss() {
++        let s = Store::open(None).unwrap();
++        let [a, b, c] = [0; 3].map(|_| s.register().unwrap().id);
++        let play = |foe: u64, winner: u64, ranked: bool| {
++            let m = s.new_match([a, foe], ranked, "{}").unwrap();
++            s.report(a, m, &win(winner)).unwrap();
++            s.report(foe, m, &win(winner)).unwrap();
++        };
++        let fight = |foe, winner| play(foe, winner, true);
++        assert_eq!(s.streak(a).unwrap(), 0);
++        fight(b, a);
++        // a casual loss changes nothing
++        play(b, b, false);
++        fight(c, a);
++        // one still being played counts for nobody
++        s.new_match([a, b], true, "{}").unwrap();
++        assert_eq!([s.streak(a).unwrap(), s.streak(b).unwrap()], [2, 0]);
++        fight(b, b);
++        assert_eq!([s.streak(a).unwrap(), s.streak(b).unwrap()], [0, 1]);
++        fight(c, a);
++        assert_eq!(s.streak(a).unwrap(), 1);
++    }
++
+     fn ended(w: u64, e: rugen_proto::Ending) -> ReportData {
+         ReportData {
+             winner: w,
