@@ -22,6 +22,8 @@ enum Finished {
     Deleted,
     /// A player's new password.
     Password { name: String, temp: Option<String> },
+    /// A player's picture is off its card (`None`: no such player).
+    Picture { name: String, had: Option<bool> },
     Failed(Problem),
 }
 
@@ -37,6 +39,8 @@ enum Dialog {
     Delete { typed: String },
     /// Whose password to replace, then the new one.
     Whose { typed: String },
+    /// Whose card loses its picture.
+    Picture { typed: String },
     Password { name: String, temp: String },
     Close,
     Update(String),
@@ -292,6 +296,17 @@ impl App {
             Finished::Password { name, temp: Some(temp) } => self.dialog = Some(Dialog::Password { name, temp }),
             Finished::Password { name, temp: None } => {
                 self.say("Conta não encontrada", &format!("Ninguém se chama {name} neste servidor. Confira o nome com o jogador."));
+            }
+            Finished::Picture { name, had } => {
+                let (title, text) = match had {
+                    Some(true) => ("Imagem removida", format!("O cartão de {name} voltou a mostrar o lutador.")),
+                    Some(false) => ("Sem imagem", format!("O cartão de {name} não tem imagem.")),
+                    None => (
+                        "Conta não encontrada",
+                        format!("Ninguém se chama {name} neste servidor. O nome aparece no cartão e no ranking."),
+                    ),
+                };
+                self.say(title, &text);
             }
             Finished::Deleted => self.say(t("delete_done"), t("delete_done_body")),
             Finished::Failed(p) => {
@@ -639,6 +654,9 @@ impl App {
             if slab_sized(ui, "Nova senha para um jogador", Paint::Slate, size, known).clicked() {
                 self.dialog = Some(Dialog::Whose { typed: String::new() });
             }
+            if slab_sized(ui, "Remover a imagem de um jogador", Paint::Slate, size, known).clicked() {
+                self.dialog = Some(Dialog::Picture { typed: String::new() });
+            }
             if !free {
                 note(ui, t("data_busy"));
             } else if !still {
@@ -764,6 +782,12 @@ impl App {
                     Some("Criar senha"),
                     Paint::Primary,
                 ),
+                Dialog::Picture { .. } => (
+                    "Remover a imagem de um jogador",
+                    "Digite o usuário dele. O cartão volta a mostrar o lutador para todo mundo.".to_string(),
+                    Some("Remover"),
+                    Paint::Danger,
+                ),
                 Dialog::Password { name, temp } => (
                     "Senha provisória",
                     format!("Usuário: {name}\nSenha: {temp}\n\nMande só para esse jogador. Ela não aparece de novo aqui."),
@@ -799,7 +823,7 @@ impl App {
                 ui.add(TextEdit::singleline(typed).margin(vec2(10.0, 8.0)).desired_width(f32::INFINITY));
                 can = typed.trim() == t("delete_word");
             }
-            if let Dialog::Whose { typed } = &mut dialog {
+            if let Dialog::Whose { typed } | Dialog::Picture { typed } = &mut dialog {
                 ui.add(TextEdit::singleline(typed).char_limit(16).margin(vec2(10.0, 8.0)).desired_width(f32::INFINITY));
                 can = !typed.trim().is_empty();
             }
@@ -826,6 +850,10 @@ impl App {
                 Dialog::Whose { typed } => {
                     let name = typed.trim().to_string();
                     self.run(move |data| data.reset_password(&name).map(|temp| Finished::Password { name, temp }));
+                }
+                Dialog::Picture { typed } => {
+                    let name = typed.trim().to_string();
+                    self.run(move |data| data.remove_image(&name).map(|had| Finished::Picture { name, had }));
                 }
                 Dialog::Password { temp, .. } => ctx.copy_text(temp),
                 Dialog::Delete { .. } => self.run(|data| data.delete().map(|()| Finished::Deleted)),

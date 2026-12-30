@@ -1,0 +1,344 @@
+diff --git a/src/api.rs b/src/api.rs
+index 5928b41..e095c05 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -1100,6 +1100,32 @@ impl Api {
+                 db(self.store.set_card(a.id, &card.to_string()))?;
+                 ok(&card)
+             }
++            ("POST", ["v1", "card", "image"]) => {
++                let a = self.me(&req, &v)?;
++                // (the host takes pictures off by the player's name)
++                if a.username.is_none() {
++                    return Err(err(403, "a picture needs an account"));
++                }
++                let sent = v["image"].as_str().unwrap_or_default();
++                let image = crate::picture::unhex(sent)
++                    .filter(|b| b.is_empty() || crate::picture::fits(b))
++                    .ok_or_else(|| err(400, "not a picture of the game"))?;
++                let name = if image.is_empty() {
++                    String::new()
++                } else {
++                    crate::picture::name(&image)
++                };
++                db(self.store.set_card_image(a.id, &name, image))?;
++                ok(&json!({ "image": name }))
++            }
++            ("GET", ["v1", "card", id, "image"]) => {
++                let id = id.parse::<u64>().map_err(|_| err(400, "bad id"))?;
++                let image = db(self.store.card_image(id))?;
++                Ok(Response {
++                    content_type: "image/jpeg",
++                    ..Response::bytes(image.ok_or_else(|| err(404, "no picture"))?)
++                })
++            }
+             ("GET", ["v1", "card", id]) => {
+                 let id = id.parse::<u64>().map_err(|_| err(400, "bad id"))?;
+                 let a = db(self.store.by_id(id))?.ok_or_else(|| err(404, "no such player"))?;
+@@ -1109,6 +1135,8 @@ impl Api {
+                     "card": serde_json::from_str(&card).unwrap_or(json!({})),
+                     "streak": db(self.store.streak(id))?,
+                     "level": db(self.store.progress(&a))?.level,
++                    // (empty: none; a server from before them says nothing)
++                    "image": db(self.store.card_image_name(id))?,
+                 }))
+             }
+             ("GET", ["v1", "progress"]) => {
+@@ -4125,6 +4153,47 @@ pub(crate) mod tests {
+         assert_eq!(gone.status, 404);
+     }
+ 
++    #[test]
++    fn a_player_puts_a_picture_on_its_card() {
++        use crate::picture::{SIZE, tests::as_hex, tests::jpeg};
++        let api = api();
++        let (a, ka) = register(&api);
++        let (b, kb) = register(&api);
++        let set = |key: &str, image: &[u8]| {
++            let body = json!({"key": key, "image": as_hex(image)});
++            api.handle(req("POST", "/v1/card/image", body))
++        };
++        let get = |id: u64| api.handle(req("GET", &format!("/v1/card/{id}/image"), Value::Null));
++        let named = |id: u64| {
++            let card = json_of(api.handle(req("GET", &format!("/v1/card/{id}"), Value::Null)));
++            card["image"].as_str().unwrap().to_string()
++        };
++        let (one, two) = (jpeg(SIZE[0], SIZE[1], "1"), jpeg(SIZE[0], SIZE[1], "2"));
++        assert_eq!(set(&ka, &one).status, 403, "a guest");
++        let body = json!({"key": ka, "username": "wan", "password": "secret-enough"});
++        let made = account(&api, "claim", body);
++        assert_eq!(made.status, 200);
++        assert_eq!((named(a).as_str(), get(a).status), ("", 404));
++        assert_eq!(set(&ka, &one).status, 200);
++        assert_eq!((get(a).body, get(a).content_type), (one, "image/jpeg"));
++        let first = named(a);
++        assert_eq!(first.len(), 16);
++        assert_eq!(set(&ka, &two).status, 200);
++        assert_ne!(named(a), first);
++        // what the game did not make changes nothing
++        assert_eq!(set(&ka, &jpeg(9000, 9000, "x")).status, 400);
++        assert_eq!(get(a).body, two);
++        // others see it, and have their own
++        assert_eq!((named(b).as_str(), set(&kb, &two).status), ("", 403));
++        // taken off by the player, or by the host
++        assert_eq!(set(&ka, &[]).status, 200);
++        assert_eq!((named(a).as_str(), get(a).status), ("", 404));
++        assert_eq!(set(&ka, &two).status, 200);
++        assert!(api.store().set_card_image(a, "", Vec::new()).unwrap());
++        assert_eq!(get(a).status, 404);
++        assert!(!api.store().set_card_image(a, "", Vec::new()).unwrap());
++    }
++
+     #[test]
+     fn fights_give_levels_and_prizes() {
+         let api = api();
+diff --git a/src/main.rs b/src/main.rs
+index b5ac91f..7b82683 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -100,6 +100,8 @@
+ //! `rugen-server --reset-password <username>` sets a temporary password on
+ //! a named account, logs it out everywhere and prints the password (players
+ //! have no e-mail: this is the only recovery; works while the server runs).
++//! `rugen-server --remove-image <username>` takes the picture off a player's
++//! card (works while the server runs).
+ 
+ // one audited exception: setpriority in crate::workers
+ #![deny(unsafe_code)]
+@@ -126,6 +128,7 @@ mod matchmaking;
+ mod matchup;
+ mod packages;
+ mod password;
++mod picture;
+ mod pkg_r2;
+ mod progress;
+ mod relay;
+@@ -274,7 +277,7 @@ fn main() {
+              rugen-server --backup-now | --restore <object key|name|latest>\n\
+              rugen-server --announce <https address>\n\
+              rugen-server --gen-key | --block <fingerprint> [--reason text] | --unblock <fingerprint> | --blocklist\n\
+-             rugen-server --delete-accounts <name prefix> [--yes] | --reset-password <username>\n\
++             rugen-server --delete-accounts <name prefix> [--yes] | --reset-password <username> | --remove-image <username>\n\
+              env: RUGEN_BIND RUGEN_UDP_BIND RUGEN_UDP_PUBLIC RUGEN_PUBLIC_URL RUGEN_DATA RUGEN_NAME RUGEN_MOTD RUGEN_COLOR RUGEN_FIGHT_RULES RUST_LOG\n\
+              \x20    RUGEN_SIGNING_KEY RUGEN_SIGNING_KEY_FILE RUGEN_OFFICIAL_KEY RUGEN_OFFICIAL_URL RUGEN_OFFICIAL_PULL\n\
+              \x20    RUGEN_ADMIN_TOKEN RUGEN_AUTO_BLOCK_LIARS RUGEN_AUTO_BLOCK_DESYNCS RUGEN_AUTO_BLOCK_ANALYSIS\n\
+@@ -423,6 +426,24 @@ fn reset_password_cli(store: &store::Store) -> Result<bool, Box<dyn std::error::
+     Ok(true)
+ }
+ 
++/// `--remove-image <username>`: no picture on that player's card any more.
++fn remove_image_cli(store: &store::Store) -> Result<bool, Box<dyn std::error::Error>> {
++    let args: Vec<String> = std::env::args().collect();
++    let Some(i) = args.iter().position(|a| a == "--remove-image") else {
++        return Ok(false);
++    };
++    let username = args
++        .get(i + 1)
++        .filter(|p| !p.starts_with("--"))
++        .ok_or("--remove-image needs a username")?;
++    let a = store
++        .by_username(username)?
++        .ok_or_else(|| format!("--remove-image: no account named {username}"))?;
++    let had = store.set_card_image(a.id, "", Vec::new())?;
++    println!("{}", if had { "picture removed" } else { "no picture" });
++    Ok(true)
++}
++
+ /// Threads for blocking request handlers (store, Argon2id, packages); more
+ /// requests wait in tokio's queue. The whole thread budget stays far below
+ /// the container's `pids_limit` (256) under any load: this many, plus the
+@@ -592,7 +613,11 @@ fn run(s: Settings) -> Result<(), Box<dyn std::error::Error>> {
+     if backup_now_cli(&s)? {
+         return Ok(());
+     }
+-    if blocklist_cli(&store)? || delete_accounts_cli(&store)? || reset_password_cli(&store)? {
++    if blocklist_cli(&store)?
++        || delete_accounts_cli(&store)?
++        || reset_password_cli(&store)?
++        || remove_image_cli(&store)?
++    {
+         return Ok(());
+     }
+     let (key, key_from) = truth::load_key(&s.data)?;
+diff --git a/src/picture.rs b/src/picture.rs
+new file mode 100644
+index 0000000..b32e7d3
+--- /dev/null
++++ b/src/picture.rs
+@@ -0,0 +1,104 @@
++//! The picture a player puts on its card: a small JPEG its own game cut and
++//! encoded. Everybody's game downloads and decodes it, so nothing else gets in.
++
++use sha2::{Digest, Sha256};
++
++pub const SIZE: [u16; 2] = [618, 576];
++pub const MAX: usize = 256 * 1024;
++
++/// Is `b` a baseline JPEG of [`SIZE`]?
++pub fn fits(b: &[u8]) -> bool {
++    b.len() <= MAX && b.ends_with(&[0xff, 0xd9]) && size(b) == Some(SIZE)
++}
++
++/// Width and height of a baseline JPEG, from its segments before the scan.
++fn size(b: &[u8]) -> Option<[u16; 2]> {
++    let mut b = b.strip_prefix(&[0xff, 0xd8])?;
++    loop {
++        let [0xff, kind, hi, lo, rest @ ..] = b else {
++            return None;
++        };
++        let len = usize::from(u16::from_be_bytes([*hi, *lo])).checked_sub(2)?;
++        let seg = rest.get(..len)?;
++        match kind {
++            // baseline: 8 bits, height, width, 1 or 3 components
++            0xc0 => {
++                let [8, h1, h0, w1, w0, 1 | 3, ..] = seg else {
++                    return None;
++                };
++                return Some([
++                    u16::from_be_bytes([*w1, *w0]),
++                    u16::from_be_bytes([*h1, *h0]),
++                ]);
++            }
++            0xc4 | 0xdb | 0xdd | 0xe0..=0xef | 0xfe => b = &rest[len..],
++            _ => return None,
++        }
++    }
++}
++
++/// What a card says of its picture: another one, another name.
++pub fn name(b: &[u8]) -> String {
++    hex(&Sha256::digest(b)[..8])
++}
++
++fn hex(b: &[u8]) -> String {
++    b.iter().map(|b| format!("{b:02x}")).collect()
++}
++
++/// The bytes of `s`, two hexadecimal digits each.
++pub fn unhex(s: &str) -> Option<Vec<u8>> {
++    let s = s.as_bytes();
++    if s.len() % 2 != 0 || s.len() > MAX * 2 {
++        return None;
++    }
++    let digit = |c: u8| char::from(c).to_digit(16);
++    s.chunks_exact(2)
++        .map(|p| Some((digit(p[0])? * 16 + digit(p[1])?) as u8))
++        .collect()
++}
++
++#[cfg(test)]
++pub(crate) mod tests {
++    use super::*;
++
++    /// The header and end of a JPEG of `w` by `h`.
++    pub fn jpeg(w: u16, h: u16, note: &str) -> Vec<u8> {
++        let mut b = vec![0xff, 0xd8, 0xff, 0xfe];
++        b.extend((note.len() as u16 + 2).to_be_bytes());
++        b.extend(note.as_bytes());
++        b.extend([0xff, 0xc0, 0, 11, 8]);
++        b.extend(h.to_be_bytes());
++        b.extend(w.to_be_bytes());
++        b.extend([1, 1, 0x11, 0, 0xff, 0xda, 0, 2, 0xff, 0xd9]);
++        b
++    }
++
++    pub fn as_hex(b: &[u8]) -> String {
++        hex(b)
++    }
++
++    #[test]
++    fn only_the_games_own_pictures_fit() {
++        let good = jpeg(SIZE[0], SIZE[1], "a");
++        assert!(fits(&good));
++        assert_eq!(unhex(&hex(&good)).as_ref(), Some(&good));
++        assert_ne!(name(&good), name(&jpeg(SIZE[0], SIZE[1], "b")));
++        assert!(!fits(&jpeg(60_000, 60_000, "a")));
++        assert!(!fits(b"\x89PNG\r\n") && !fits(b"") && !fits(b"\xff\xd8\xff\xd9"));
++        for n in 0..good.len() {
++            assert!(!fits(&good[..n]), "cut at {n}");
++        }
++        let mut progressive = good.clone();
++        let at = progressive
++            .windows(2)
++            .position(|w| w == [0xff, 0xc0])
++            .unwrap();
++        progressive[at + 1] = 0xc2;
++        assert!(!fits(&progressive));
++        let mut long = good.clone();
++        long.splice(2..2, std::iter::repeat_n(0, MAX));
++        assert!(!fits(&long));
++        assert!(unhex("abc").is_none() && unhex("zz").is_none());
++    }
++}
+diff --git a/src/store.rs b/src/store.rs
+index e9d5fa8..0de299f 100644
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -1190,6 +1190,21 @@ impl Store {
+         self.write(move |d| d.set_card(id, &card))
+     }
+ 
++    /// The name of the picture on the player's card (empty: none).
++    pub fn card_image_name(&self, id: u64) -> DbResult<String> {
++        self.read(|d| d.card_image_name(id))
++    }
++
++    pub fn card_image(&self, id: u64) -> DbResult<Option<Vec<u8>>> {
++        self.read(|d| d.card_image(id))
++    }
++
++    /// An empty `name` takes the picture off; `false`: there was none.
++    pub fn set_card_image(&self, id: u64, name: &str, image: Vec<u8>) -> DbResult<bool> {
++        let name = name.to_string();
++        self.write(move |d| d.set_card_image(id, &name, &image))
++    }
++
+     /// Its level, challenges and prizes.
+     pub fn progress(&self, a: &Account) -> DbResult<Progress> {
+         let (id, best_rating) = (a.id, a.best_rating);
+@@ -1541,10 +1556,45 @@ impl Db<'_> {
+              CREATE TABLE IF NOT EXISTS recovery_codes (
+                  account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+                  hash TEXT NOT NULL
++             );
++             CREATE TABLE IF NOT EXISTS card_images (
++                 account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
++                 name TEXT NOT NULL,
++                 image BLOB NOT NULL
+              );",
+         )
+     }
+ 
++    fn card_image_name(&self, id: u64) -> DbResult<String> {
++        let mut q = self
++            .conn
++            .prepare_cached("SELECT name FROM card_images WHERE account = ?1")?;
++        let name = q.query_row([id as i64], |r| r.get(0)).optional()?;
++        Ok(name.unwrap_or_default())
++    }
++
++    fn card_image(&self, id: u64) -> DbResult<Option<Vec<u8>>> {
++        self.conn
++            .prepare_cached("SELECT image FROM card_images WHERE account = ?1")?
++            .query_row([id as i64], |r| r.get(0))
++            .optional()
++    }
++
++    fn set_card_image(&self, id: u64, name: &str, image: &[u8]) -> DbResult<bool> {
++        let n = if name.is_empty() {
++            self.conn
++                .prepare_cached("DELETE FROM card_images WHERE account = ?1")?
++                .execute([id as i64])?
++        } else {
++            self.conn
++                .prepare_cached(
++                    "INSERT OR REPLACE INTO card_images (account, name, image) VALUES (?1, ?2, ?3)",
++                )?
++                .execute(params![id as i64, name, image])?
++        };
++        Ok(n > 0)
++    }
++
+     fn card(&self, id: u64) -> DbResult<String> {
+         let mut q = self
+             .conn

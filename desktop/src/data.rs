@@ -254,6 +254,26 @@ impl ServerData {
         if said.contains("no account named") { Ok(None) } else { Err(Problem::Other(said)) }
     }
 
+    /// Takes the picture off the card of `name`; `None`: nobody has that
+    /// name, `false`: there was no picture. The server may be running.
+    pub fn remove_image(&self, name: &str) -> Done<Option<bool>> {
+        if !username(name) {
+            return Ok(None);
+        }
+        let done = crate::host::command(&self.server)
+            .args(["--remove-image", name])
+            .current_dir(&self.dir)
+            .env("RUGEN_DATA", &self.dir)
+            .env("RUST_LOG", "error")
+            .output()?;
+        let said = String::from_utf8_lossy(&done.stdout);
+        if done.status.success() {
+            return Ok(Some(said.contains("picture removed")));
+        }
+        let said = String::from_utf8_lossy(&done.stderr).trim().to_string();
+        if said.contains("no account named") { Ok(None) } else { Err(Problem::Other(said)) }
+    }
+
     /// A whole, consistent copy of the database in `from`, made by the server.
     fn copy_database(&self, from: &Path, to: &Path) -> Done<()> {
         let log = self.work.join("backup.log");

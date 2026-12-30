@@ -91,6 +91,12 @@ As mudanças no servidor ficam em `patches/`:
   e guardado só como SHA-256; `POST /v1/account/recover` (`username`, `code`,
   `new_password`) troca a senha, gasta o código e sai dos outros aparelhos, com o
   mesmo limite de tentativas do login. `/health` leva `recovery: true`.
+- `0016`: imagem no cartão. `POST /v1/card/image` (`key`, `image` em hexadecimal)
+  guarda a imagem do jogador; vazia, tira. Só entra JPEG simples de 618x576 com até
+  256 KB, que é o que o jogo recorta e grava (`src/picture.rs` confere o cabeçalho), e
+  só de conta com usuário. `GET /v1/card/{conta}/image` entrega a quem pedir, e
+  `/v1/card/{conta}` leva `image`, o nome dela (muda quando a imagem muda). Fica na
+  tabela `card_images` e entra no backup. `rugen-server --remove-image <usuário>` tira.
 
 ## Windows e Linux
 
@@ -117,6 +123,10 @@ O endereço novo a cada início (abaixo) só é publicado nos modos Túnel e Par
 **Nova senha para um jogador** cria uma senha provisória para quem perdeu a senha e
 o código (`rugen-server --reset-password`), com o servidor ligado ou não. O app do
 Android ainda não tem esse botão.
+
+**Remover a imagem de um jogador** tira a imagem do cartão dele para todo mundo
+(`rugen-server --remove-image`), com o servidor ligado ou não. Ele pode pôr outra. O app
+do Android também ainda não tem esse botão.
 
 O programa se atualiza sozinho (`desktop/src/update.rs`): ao abrir e a cada 6
 horas lê `desktop.txt` na release `desktop` (versão, SHA-256 e tamanho de cada
