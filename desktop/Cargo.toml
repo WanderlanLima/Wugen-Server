@@ -1,6 +1,6 @@
 [package]
 name = "wugen-server"
-version = "0.1.23"
+version = "0.1.24"
 edition = "2024"
 description = "Wugen Server for Windows and Linux: hosts a rugen-server for friends"
 license = "MIT OR Apache-2.0"

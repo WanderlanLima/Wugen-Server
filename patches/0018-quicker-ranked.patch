@@ -1,0 +1,259 @@
+diff --git a/src/api.rs b/src/api.rs
+index 5becc0f..b9cd6f5 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -308,6 +308,9 @@ struct QueueEntry {
+     room: bool,
+ }
+ 
++/// How long a file announced with `/v1/bring` may be sent.
++const BROUGHT_FOR: Duration = Duration::from_secs(600);
++
+ /// LIFE in ranked matches where the host set none.
+ pub const RANKED_LIFE: u16 = 1000;
+ 
+@@ -402,6 +405,8 @@ pub struct Api {
+     store: Store,
+     rooms: Mutex<HashMap<String, Room>>,
+     queue: Mutex<Vec<QueueEntry>>,
++    /// What a searching player may send ahead of the match: one file each.
++    brought: Mutex<HashMap<u64, (Instant, String)>>,
+     /// Matches found for queued players, consumed on poll (with the
+     /// additive `high_ping` flag).
+     found: Mutex<HashMap<u64, (MatchInfo, bool)>>,
+@@ -645,6 +650,7 @@ impl Api {
+             store,
+             rooms: Mutex::new(HashMap::new()),
+             queue: Mutex::new(Vec::new()),
++            brought: Mutex::new(HashMap::new()),
+             found: Mutex::new(HashMap::new()),
+             hub: Mutex::new(Hub::default()),
+             relay,
+@@ -1051,6 +1057,7 @@ impl Api {
+             ("POST", ["room", code, "bot"]) => self.bot_fight(&req, &v, code),
+             ("POST", ["queue"]) => self.enter_queue(&req, &v),
+             ("GET", ["queue"]) => self.poll_queue(&req, &v),
++            ("POST", ["v1", "bring"]) => self.bring(&req, &v),
+             ("DELETE", ["queue"]) | ("POST", ["queue", "leave"]) => self.leave_queue(&req, &v),
+             ("POST", ["result"]) => self.result(&req, &v),
+             ("GET", ["matchup", id]) => self.matchup_get(&req, &v, id),
+@@ -2592,6 +2599,17 @@ impl Api {
+         self.status_for(a.id)
+     }
+ 
++    /// The fighter this account will likely pick: it may be uploaded before
++    /// there is a match (within the account's usual upload budget).
++    fn bring(&self, req: &Request, v: &Value) -> Res {
++        let me = self.me(req, v)?.id;
++        let fp = Self::fp_arg(&str_field(v, "file", 64).unwrap_or_default())?;
++        let mut b = lock(&self.brought);
++        b.retain(|_, (t, _)| t.elapsed() < BROUGHT_FOR);
++        b.insert(me, (Instant::now(), fp));
++        ok(&json!({ "ok": true }))
++    }
++
+     fn leave_queue(&self, req: &Request, v: &Value) -> Res {
+         let me = self.me(req, v)?.id;
+         lock(&self.queue).retain(|e| e.id != me);
+@@ -3519,6 +3537,7 @@ impl Api {
+                     .and_then(|x| serde_json::from_value(x).ok())
+                     .ok_or_else(|| err(400, "ready report required"))?;
+                 m.ready[side] = Some(r);
++                m.checked[side] = v.get("checked").and_then(Value::as_bool) == Some(true);
+                 if let Err(e) = m.ready_agreed() {
+                     m.fail(e);
+                 }
+@@ -3571,8 +3590,12 @@ impl Api {
+         // already (the fighter's owner plays without online consent: a
+         // client reports ready only once it has every file)
+         let missing = m.missing(&|fp| self.stored(store, fp));
+-        if !missing.is_empty() && (m.ready.iter().any(Option::is_none) || !m.offline_only(&missing))
+-        {
++        // the files are for the simulation of a disputed match and for who
++        // watches a room: without either, two players who hold every file and
++        // checked them start at once
++        let needless = self.resim.is_none() && m.room.is_none() && m.checked == [true; 2];
++        let both_ready = m.ready.iter().all(Option::is_some);
++        if !missing.is_empty() && !(both_ready && (needless || m.offline_only(&missing))) {
+             m.check_offline_wait(&|fp| self.stored(store, fp));
+             return Ok(false);
+         }
+@@ -3808,7 +3831,12 @@ impl Api {
+                     && m.side_of(me.id)
+                         .is_some_and(|side| m.declarers(&fp).contains(&side))
+             });
+-            if !declared {
++            let ahead = || {
++                lock(&self.brought)
++                    .get(&me.id)
++                    .is_some_and(|(t, f)| *f == fp && t.elapsed() < BROUGHT_FOR)
++            };
++            if !declared && !ahead() {
+                 return Err(err(403, "upload only what you picked for a matchup"));
+             }
+         }
+@@ -4916,6 +4944,59 @@ pub(crate) mod tests {
+         assert_eq!(r.status, 403);
+     }
+ 
++    #[test]
++    fn checked_files_start_a_queue_match_without_copies_on_the_server() {
++        for checked in [false, true] {
++            let kit = Kit::new();
++            let api = api_with(PkgConfig::default());
++            let keys = [register(&api).1, register(&api).1];
++            let say = |k: &str| json!({ "key": k, "ranked": false });
++            json_of(api.handle(req("POST", "/queue", say(&keys[0]))));
++            let f = json_of(api.handle(req("POST", "/queue", say(&keys[1]))));
++            let id = f["found"]["match_id"].as_u64().unwrap();
++            pick(&api, id, &keys[0], &kit.a.0, Some(&kit.stage.0));
++            let v = pick(&api, id, &keys[1], &kit.b.0, None);
++            let post = |k: &str, what: &str, mut b: Value| {
++                b["key"] = k.into();
++                json_of(api.handle(req("POST", &format!("/matchup/{id}/{what}"), b)))
++            };
++            keys.iter().for_each(|k| drop(post(k, "accept", json!({}))));
++            let fp = |i: usize| v["fighters"][i]["decl"]["fingerprint"].clone();
++            let r = json!({
++                "p1": fp(0), "p2": fp(1), "stage": v["stage"]["decl"]["fingerprint"],
++                "engine": "rugen 9", "rules": v["rules"],
++            });
++            let say = json!({ "ready": r, "checked": checked });
++            assert_eq!(post(&keys[0], "ready", say.clone())["phase"], "sync");
++            let end = post(&keys[1], "ready", say)["phase"].clone();
++            assert_eq!(end, if checked { "started" } else { "sync" });
++        }
++    }
++
++    #[test]
++    fn a_searching_player_sends_ahead_only_what_was_announced() {
++        let kit = Kit::new();
++        let api = api_with(PkgConfig::default());
++        let (_, ka) = register(&api);
++        let up = |(d, pkg): &(FighterDecl, Vec<u8>)| {
++            let url = format!(
++                "/pkg/{}/upload?key={ka}&offset=0&total={}&consent=1",
++                d.fingerprint,
++                pkg.len()
++            );
++            api.handle(raw("POST", &url, pkg.clone()))
++        };
++        assert_eq!(up(&kit.a).status, 403, "nothing announced");
++        let say = |file: &str| {
++            let b = json!({ "key": ka, "file": file });
++            api.handle(req("POST", "/v1/bring", b)).status
++        };
++        assert_eq!(say("not a fingerprint"), 400);
++        assert_eq!(say(&kit.a.0.fingerprint), 200);
++        assert_eq!(json_of(up(&kit.a))["complete"], true);
++        assert_eq!(up(&kit.b).status, 403, "only that one");
++    }
++
+     #[test]
+     fn uploads_resume_and_respect_limits() {
+         let kit = Kit::new();
+diff --git a/src/elo.rs b/src/elo.rs
+index 803bafe..723d8b0 100644
+--- a/src/elo.rs
++++ b/src/elo.rs
+@@ -17,9 +17,10 @@ pub fn update_k(winner: i32, loser: i32, k: f64) -> (i32, i32) {
+     (winner + dw, loser + dl)
+ }
+ 
+-/// Allowed rating gap after waiting `secs`: 100 points, +50 every 5 seconds, capped.
++/// Allowed rating gap after waiting `secs`: 200 points, +200 every second, capped
++/// (few people wait on a player's own server).
+ pub fn window(secs: u64) -> i32 {
+-    (100 + 50 * (secs / 5) as i32).min(2000)
++    (200 + 200 * secs.min(10) as i32).min(2000)
+ }
+ 
+ #[cfg(test)]
+@@ -42,8 +43,8 @@ mod tests {
+ 
+     #[test]
+     fn window_widens() {
+-        assert_eq!(window(0), 100);
+-        assert_eq!(window(10), 200);
++        assert_eq!(window(0), 200);
++        assert_eq!(window(4), 1000);
+         assert_eq!(window(10_000), 2000);
+     }
+ }
+diff --git a/src/matchmaking.rs b/src/matchmaking.rs
+index 3416763..7e30455 100644
+--- a/src/matchmaking.rs
++++ b/src/matchmaking.rs
+@@ -36,12 +36,13 @@ pub struct Candidate {
+ }
+ 
+ /// Acceptable estimated round trip between the two players after waiting
+-/// `secs`: 80 ms, 150 ms after 10 s, 250 ms after 20 s, anything after 30 s.
++/// `secs`: 150 ms, 300 ms after 2 s, anything after 5 s. A player's own server
++/// has few people waiting and a tunnel in the way: a better opponent seldom
++/// comes, and the closest pair still goes first.
+ pub fn ping_window(secs: u64) -> u32 {
+     match secs {
+-        0..10 => 80,
+-        10..20 => 150,
+-        20..30 => 250,
++        0..2 => 150,
++        2..5 => 300,
+         _ => u32::MAX,
+     }
+ }
+@@ -157,10 +158,9 @@ mod tests {
+ 
+     #[test]
+     fn window_widens_over_time() {
+-        assert_eq!(ping_window(0), 80);
+-        assert_eq!(ping_window(12), 150);
+-        assert_eq!(ping_window(25), 250);
+-        assert_eq!(ping_window(31), u32::MAX);
++        assert_eq!(ping_window(0), 150);
++        assert_eq!(ping_window(3), 300);
++        assert_eq!(ping_window(5), u32::MAX);
+     }
+ 
+     #[test]
+@@ -175,15 +175,13 @@ mod tests {
+ 
+     #[test]
+     fn far_players_wait_until_the_window_allows() {
+-        let q = [c(1, 1200, Some(30), 0), c(2, 1200, Some(70), 0)];
++        let q = [c(1, 1200, Some(130), 0), c(2, 1200, Some(70), 0)];
+         assert!(pairs(&q).is_empty());
+-        let q = [c(1, 1200, Some(30), 11), c(2, 1200, Some(70), 0)];
++        let q = [c(1, 1200, Some(130), 2), c(2, 1200, Some(70), 0)];
+         assert_eq!(pairs(&q), vec![(0, 1)]);
+-        let q = [c(1, 1200, Some(170), 21), c(2, 1200, Some(70), 0)];
+-        assert_eq!(pairs(&q), vec![(0, 1)]);
+-        let q = [c(1, 1200, Some(300), 29), c(2, 1200, Some(70), 0)];
++        let q = [c(1, 1200, Some(300), 4), c(2, 1200, Some(70), 0)];
+         assert!(pairs(&q).is_empty());
+-        let q = [c(1, 1200, Some(300), 31), c(2, 1200, Some(70), 0)];
++        let q = [c(1, 1200, Some(300), 5), c(2, 1200, Some(70), 0)];
+         assert_eq!(pairs(&q), vec![(0, 1)]);
+     }
+ 
+diff --git a/src/matchup.rs b/src/matchup.rs
+index be0931c..ea26345 100644
+--- a/src/matchup.rs
++++ b/src/matchup.rs
+@@ -73,6 +73,8 @@ pub struct Matchup {
+     /// Per player: picked with `uploads: false` (no online consent), so
+     /// what it brings is never uploaded.
+     pub no_upload: [bool; 2],
++    /// Who said, when ready, that its game analysed the files itself.
++    pub checked: [bool; 2],
+     /// When the sync phase began (the offline wait counts from it).
+     pub sync_since: Option<Instant>,
+     /// Quick matches: the room both players find after the match.
+@@ -117,6 +119,7 @@ impl Matchup {
+             est_ping_ms: None,
+             high_ping: false,
+             no_upload: [false, false],
++            checked: [false, false],
+             sync_since: None,
+             after: None,
+         }

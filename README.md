@@ -101,6 +101,13 @@ As mudanças no servidor ficam em `patches/`:
   ele, 1000) vale nas lutas da fila ranqueada. Partida rápida segue com 5000 e, nas
   salas, vale o que quem criou escolheu. No app e no programa fica em Regras da luta, na
   mesma linha salva (`life_2000`), e não vai em `RUGEN_FIGHT_RULES`: o jogo recusaria.
+- `0018`: ranqueada mais rápida. A fila aceita ping somado de 150 ms, 300 depois de 2 s
+  e qualquer um depois de 5 s; a diferença de pontos começa em 200 e abre 200 por
+  segundo, até 2000. `POST /v1/bring` (`key`, `file`) deixa quem está na fila enviar
+  antes o lutador que deve usar: um arquivo por conta, por 10 minutos, dentro do limite
+  de envio de sempre. E uma luta da fila começa sem esperar as cópias no servidor quando
+  os dois jogos dizem que têm e conferiram todos os arquivos (`checked` em `/ready`).
+  Salas (quem assiste baixa daqui) e servidores que refazem lutas contestadas esperam.
 
 ## Windows e Linux
 
