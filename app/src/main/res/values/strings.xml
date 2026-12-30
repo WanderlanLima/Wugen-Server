@@ -55,6 +55,10 @@
     <string name="rules_custom_count">Personalizadas (%1$d)</string>
     <string name="rules_custom_note">Você liga e desliga cada uma na lista.</string>
     <string name="rules_version">Todos precisam do Wugen atualizado para jogar aqui.</string>
+    <string name="ranked_life">Vida nas ranqueadas</string>
+    <string name="life_less">Diminuir a vida</string>
+    <string name="life_more">Aumentar a vida</string>
+    <string name="ranked_life_note">Vida de cada lutador nas lutas ranqueadas. O padrão é 1000. Nas salas, quem cria a sala escolhe.</string>
     <string name="rules_none">Desligar todas</string>
     <string name="rules_all">Ligar todas</string>
     <string name="rules_done">Pronto</string>

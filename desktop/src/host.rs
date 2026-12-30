@@ -3,6 +3,7 @@
 //! which is also the only one that starts and ends the programs.
 
 use crate::net::{self, Door};
+use crate::rules::Rules;
 use crate::settings::{Reach, Settings};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
@@ -311,6 +312,7 @@ impl Run {
             .env("RUGEN_MOTD", &self.set.motd)
             .env("RUGEN_COLOR", &self.set.color)
             .env("RUGEN_FIGHT_RULES", &self.rules)
+            .env("RUGEN_RANKED_LIFE", Rules::read(&self.set.rules).ranked_life.to_string())
             .env("RUGEN_PKG_MAX_TOTAL", "5GB");
         if !tunnel {
             // nobody stands between: such headers would come from the players

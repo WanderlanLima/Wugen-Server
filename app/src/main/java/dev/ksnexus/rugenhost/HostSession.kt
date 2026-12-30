@@ -54,6 +54,7 @@ class HostSession(
     private val motd: String,
     private val color: String,
     private val fightRules: String,
+    private val rankedLife: Int,
     private val log: (String) -> Unit,
     private val publish: (HostStatus) -> Unit,
 ) {
@@ -103,6 +104,7 @@ class HostSession(
                 "RUGEN_MOTD" to motd,
                 "RUGEN_COLOR" to color,
                 "RUGEN_FIGHT_RULES" to fightRules,
+                "RUGEN_RANKED_LIFE" to rankedLife.toString(),
                 "RUGEN_PKG_MAX_TOTAL" to "1GB",
                 "RUST_LOG" to "info",
             ),

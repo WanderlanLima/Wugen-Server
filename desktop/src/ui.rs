@@ -3,7 +3,7 @@
 use crate::data::{Info, Problem, ServerData};
 use crate::host::{Phase, Programs, Session, Shared, Status};
 use crate::net::{self, Door};
-use crate::rules::{Balance, LIMITS, LimitSet, Mode, RULES, Rules};
+use crate::rules::{Balance, LIFE, LIMITS, LimitSet, Mode, RULES, Rules};
 use crate::settings::{COLORS, Reach, Settings, known_color};
 use crate::strike::{self, Paint, card, choices, mark, note, slab, slab_sized, title};
 use crate::text::{t, tf};
@@ -678,6 +678,22 @@ impl App {
         note(ui, t("rules_intro"));
         ui.add_space(4.0);
         let r = &mut self.rules;
+        card(ui, t("ranked_life"), |ui| {
+            ui.horizontal(|ui| {
+                let size = vec2(56.0, 34.0);
+                let less = slab_sized(ui, "-", Paint::Slate, size, r.ranked_life > LIFE.min);
+                ui.allocate_ui(vec2(110.0, 34.0), |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(RichText::new(r.ranked_life.to_string()).font(title(18.0)));
+                    });
+                });
+                let more = slab_sized(ui, "+", Paint::Slate, size, r.ranked_life < LIFE.max);
+                let by = i32::from(more.clicked()) - i32::from(less.clicked());
+                r.ranked_life = (r.ranked_life + by * LIFE.step).clamp(LIFE.min, LIFE.max);
+            });
+            note(ui, t("ranked_life_note"));
+        });
+        ui.add_space(6.0);
         card(ui, t("balance_title"), |ui| {
             let names = Balance::ALL.map(|b| t(&format!("balance_{}", b.id())));
             let at = Balance::ALL.iter().position(|b| *b == r.balance).unwrap_or(0);

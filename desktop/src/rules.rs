@@ -82,6 +82,9 @@ impl Limit {
     }
 }
 
+/// Life of the fighters in ranked matches, as the server takes it.
+pub const LIFE: Limit = Limit { id: "life", usual: 1000, min: 1000, max: 10000, step: 500 };
+
 /// A limit as the host left it; the value stays while it is off.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LimitSet {
@@ -96,6 +99,8 @@ pub struct Rules {
     pub balance: Balance,
     /// Fighters that are not of the game's catalogue may play too.
     pub any_fighter: bool,
+    /// Not a name the game knows: the server gets it apart ([`LIFE`]).
+    pub ranked_life: i32,
     /// Only those the host changed, by place in [`LIMITS`].
     limits: BTreeMap<usize, LimitSet>,
 }
@@ -171,6 +176,9 @@ impl Rules {
         if !self.any_fighter {
             out.push("catalog".into());
         }
+        if self.ranked_life != LIFE.usual {
+            out.push(format!("{}_{}", LIFE.id, self.ranked_life));
+        }
         for (&i, set) in &self.limits {
             out.push(format!("{}_{}", LIMITS[i].id, set.value));
             if !set.on {
@@ -183,6 +191,12 @@ impl Rules {
     pub fn read(text: &str) -> Rules {
         let (mode, list) = text.split_once(':').unwrap_or((text, ""));
         let ids: Vec<&str> = list.split(',').collect();
+        let value = |l: &Limit| {
+            ids.iter()
+                .filter_map(|id| id.strip_prefix(l.id)?.strip_prefix('_')?.parse().ok())
+                .find(|v| (l.min..=l.max).contains(v))
+                .unwrap_or(l.usual)
+        };
         let mut rules = Rules {
             mode: Mode::ALL.into_iter().find(|m| m.id() == mode).unwrap_or(Mode::Official),
             custom: (0..RULES.len()).filter(|&i| ids.contains(&RULES[i])).collect(),
@@ -191,14 +205,11 @@ impl Rules {
                 .find(|b| ids.contains(&b.id()))
                 .unwrap_or(Balance::Free),
             any_fighter: !ids.contains(&"catalog"),
+            ranked_life: value(&LIFE),
             limits: BTreeMap::new(),
         };
         for (i, l) in LIMITS.iter().enumerate() {
-            let value = ids
-                .iter()
-                .filter_map(|id| id.strip_prefix(l.id)?.strip_prefix('_')?.parse().ok())
-                .find(|v| (l.min..=l.max).contains(v))
-                .unwrap_or(l.usual);
+            let value = value(l);
             let on = !ids.contains(&format!("{}_off", l.id).as_str());
             rules.set_limit(i, LimitSet { value, on });
         }
@@ -217,6 +228,11 @@ mod tests {
         assert_eq!(r.write(), line);
         assert_eq!(r.names(), "burst,parry,balanced,catalog,hit_300,stop_off");
         assert_eq!(Rules::read("").names(), "free");
+        // the life goes to the server apart: the game does not know the name
+        let r = Rules::read("official:free,life_2500");
+        assert_eq!((r.ranked_life, r.names().as_str()), (2500, "free"));
+        assert_eq!(r.write(), "official:free,life_2500");
+        assert_eq!(Rules::read("official:free,life_90").ranked_life, 1000);
         // out of range: the usual one
         assert_eq!(Rules::read("official:balanced,hit_5").names(), "balanced");
     }

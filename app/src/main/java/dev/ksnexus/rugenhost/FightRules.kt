@@ -106,6 +106,8 @@ data class FightRules(
     val anyFighter: Boolean = true,
     /** Only those the host changed. */
     val limits: Map<Limit, LimitSet> = emptyMap(),
+    /** Not a name the game knows: the server gets it apart (`RUGEN_RANKED_LIFE`). */
+    val rankedLife: Int = LIFE,
 ) {
     /** The mechanics to play with; none: the official rules. */
     val active: Set<FightRule>
@@ -155,6 +157,7 @@ data class FightRules(
      */
     fun write() = mode.name.lowercase() + ":" +
         (custom.map { it.id } + balance.id + listOfNotNull(CATALOG.takeIf { !anyFighter }) +
+            listOfNotNull("$LIFE_ID$rankedLife".takeIf { rankedLife != LIFE }) +
             limits.flatMap { (l, set) -> listOfNotNull("${l.id}_${set.value}", "${l.id}_off".takeIf { !set.on }) })
             .joinToString(",")
 
@@ -164,6 +167,10 @@ data class FightRules(
 
     companion object {
         private const val CATALOG = "catalog"
+        private const val LIFE_ID = "life_"
+        const val LIFE = 1000
+        const val LIFE_STEP = 500
+        val LIVES = 1000..10000
 
         private fun limitsIn(ids: List<String>): Map<Limit, LimitSet> =
             Limit.entries.mapNotNull { l ->
@@ -184,6 +191,9 @@ data class FightRules(
                 Balance.entries.find { it.id in ids } ?: Balance.FREE,
                 CATALOG !in ids,
                 limitsIn(ids),
+                ids.firstNotNullOfOrNull { id ->
+                    id.takeIf { it.startsWith(LIFE_ID) }?.removePrefix(LIFE_ID)?.toIntOrNull()?.takeIf { it in LIVES }
+                } ?: LIFE,
             )
         }
 

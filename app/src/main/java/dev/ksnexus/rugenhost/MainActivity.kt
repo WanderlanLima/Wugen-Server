@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         val serverName = name.text.toString().trim().ifEmpty { getString(R.string.default_name) }
         val message = motd.text.toString().trim()
         saveNames(serverName, message)
-        HostService.start(this, serverName, message, color.id, FightRules.load(this).names)
+        HostService.start(this, serverName, message, color.id, FightRules.load(this))
     }
 
     private fun showRules() {

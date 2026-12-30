@@ -25,6 +25,50 @@
 
         <TextView
             style="@style/Section"
+            android:text="@string/ranked_life" />
+
+        <TextView
+            style="@style/Note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/ranked_life_note" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                style="@style/Slab"
+                android:id="@+id/life_less"
+                android:layout_width="72dp"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/life_less"
+                android:text="−" />
+
+            <TextView
+                android:id="@+id/life_value"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="@font/montserrat_black_italic"
+                android:gravity="center"
+                android:textColor="@color/paper"
+                android:textSize="22sp" />
+
+            <Button
+                style="@style/Slab"
+                android:id="@+id/life_more"
+                android:layout_width="72dp"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/life_more"
+                android:text="+" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/Section"
             android:text="@string/balance_title" />
 
         <RadioButton

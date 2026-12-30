@@ -42,6 +42,12 @@ class RulesActivity : Activity() {
         anyFighter.setOnClickListener { change(rules.copy(anyFighter = anyFighter.isChecked)) }
         val limitList = findViewById<LinearLayout>(R.id.limit_list)
         for (limit in Limit.entries) addLimit(limitList, limit)
+        for ((id, by) in listOf(R.id.life_less to -FightRules.LIFE_STEP, R.id.life_more to FightRules.LIFE_STEP)) {
+            findViewById<Button>(id).setOnClickListener {
+                val life = (rules.rankedLife + by).coerceIn(FightRules.LIVES.first, FightRules.LIVES.last)
+                change(rules.copy(rankedLife = life))
+            }
+        }
         findViewById<Button>(R.id.limits_usual).setOnClickListener { change(rules.copy(limits = emptyMap())) }
         val list = findViewById<LinearLayout>(R.id.list)
         for (rule in FightRule.entries) addRow(list, rule)
@@ -123,6 +129,9 @@ class RulesActivity : Activity() {
         for ((mode, button) in modes) button.isChecked = mode == rules.mode
         for ((balance, button) in balances) button.isChecked = balance == rules.balance
         anyFighter.isChecked = rules.anyFighter
+        findViewById<TextView>(R.id.life_value).text = rules.rankedLife.toString()
+        findViewById<View>(R.id.life_less).isEnabled = rules.rankedLife > FightRules.LIVES.first
+        findViewById<View>(R.id.life_more).isEnabled = rules.rankedLife < FightRules.LIVES.last
         for ((limit, row) in limits) {
             val set = rules.limit(limit)
             row.box.isChecked = set.on

@@ -1,0 +1,128 @@
+diff --git a/src/api.rs b/src/api.rs
+index e095c05..5becc0f 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -308,6 +308,9 @@ struct QueueEntry {
+     room: bool,
+ }
+ 
++/// LIFE in ranked matches where the host set none.
++pub const RANKED_LIFE: u16 = 1000;
++
+ #[derive(Default)]
+ pub struct ApiConfig {
+     pub name: String,
+@@ -318,6 +321,8 @@ pub struct ApiConfig {
+     /// The fight mechanics this server's host turned on, by the names the
+     /// game knows ([`fight_rules`]); none: the official server's rules.
+     pub fight_rules: Vec<String>,
++    /// LIFE in ranked matches (`None`: [`RANKED_LIFE`]).
++    pub ranked_life: Option<u16>,
+     /// Public `host:port` of the UDP relay (the server's own address).
+     pub udp_public: Option<String>,
+     /// `RUGEN_DATA` (packages live in `packages/` under it); `None` = temp dir.
+@@ -2663,7 +2668,11 @@ impl Api {
+             let setup = json!({ "p1_char": a.char_id, "p2_char": b.char_id }).to_string();
+             let match_id = db(s.new_match([a.id, b.id], a.ranked, &setup))?;
+             let code = random_code();
+-            let mut m = Matchup::new(match_id, [a.id, b.id], a.ranked, Rules::default(), None);
++            let mut rules = Rules::default();
++            if a.ranked {
++                rules.life = self.cfg.ranked_life.unwrap_or(RANKED_LIFE);
++            }
++            let mut m = Matchup::new(match_id, [a.id, b.id], a.ranked, rules, None);
+             let high = matchmaking::high_ping(est, self.high_ping_ms());
+             m.est_ping_ms = Some(est);
+             m.high_ping = high;
+@@ -4744,6 +4753,35 @@ pub(crate) mod tests {
+         let _ = std::fs::remove_dir_all(root);
+     }
+ 
++    #[test]
++    fn the_host_sets_the_life_of_ranked_matches() {
++        for (set, ranked, life) in [
++            (None, true, 1000),
++            (Some(3500), true, 3500),
++            (Some(3500), false, 5000),
++        ] {
++            let api = Api::new(
++                Store::open(None).unwrap(),
++                ApiConfig {
++                    ranked_life: set,
++                    ..Default::default()
++                },
++                Arc::new(Relay::default()),
++            );
++            let (_, ka) = register(&api);
++            let (_, kb) = register(&api);
++            let queue = |k: &str| {
++                let v = json!({"key": k, "ranked": ranked});
++                json_of(api.handle(req("POST", "/queue", v)))
++            };
++            queue(&ka);
++            let id = queue(&kb)["found"]["match_id"].as_u64().unwrap();
++            let view =
++                json_of(api.handle(req("GET", &format!("/matchup/{id}?key={ka}"), Value::Null)));
++            assert_eq!(view["rules"]["life"], life, "{set:?} {ranked}");
++        }
++    }
++
+     #[test]
+     fn blocked_and_unbalanced_rules() {
+         let root = tmp("rules");
+diff --git a/src/main.rs b/src/main.rs
+index 7b82683..bc00e4d 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -20,6 +20,8 @@
+ //! RUGEN_MOTD                    message of the day
+ //! RUGEN_COLOR                   colour in the game's server lists, by name (blue)
+ //! RUGEN_FIGHT_RULES             fight mechanics to play with, by name (parry,fury)
++//! RUGEN_RANKED_LIFE             life of the fighters in ranked      1000
++//!                               matches (1000 to 10000, steps of 500)
+ //! RUST_LOG                      log filter                         info
+ //! RUGEN_PKG_DAYS                days a package is kept after its   3
+ //!                               upload, whatever uses it (the game's consent dialog says it)
+@@ -162,6 +164,7 @@ struct Settings {
+     motd: String,
+     color: String,
+     fight_rules: Vec<String>,
++    ranked_life: Option<u16>,
+ }
+ 
+ fn settings() -> Settings {
+@@ -196,6 +199,9 @@ fn settings() -> Settings {
+         motd: env("RUGEN_MOTD").unwrap_or_default(),
+         color: env("RUGEN_COLOR").unwrap_or_default(),
+         fight_rules: api::fight_rules(&env("RUGEN_FIGHT_RULES").unwrap_or_default()),
++        ranked_life: env("RUGEN_RANKED_LIFE")
++            .and_then(|v| resim::room_life(v.trim().parse().ok()?))
++            .map(|l| l as u16),
+     }
+ }
+ 
+@@ -278,7 +284,7 @@ fn main() {
+              rugen-server --announce <https address>\n\
+              rugen-server --gen-key | --block <fingerprint> [--reason text] | --unblock <fingerprint> | --blocklist\n\
+              rugen-server --delete-accounts <name prefix> [--yes] | --reset-password <username> | --remove-image <username>\n\
+-             env: RUGEN_BIND RUGEN_UDP_BIND RUGEN_UDP_PUBLIC RUGEN_PUBLIC_URL RUGEN_DATA RUGEN_NAME RUGEN_MOTD RUGEN_COLOR RUGEN_FIGHT_RULES RUST_LOG\n\
++             env: RUGEN_BIND RUGEN_UDP_BIND RUGEN_UDP_PUBLIC RUGEN_PUBLIC_URL RUGEN_DATA RUGEN_NAME RUGEN_MOTD RUGEN_COLOR RUGEN_FIGHT_RULES RUGEN_RANKED_LIFE RUST_LOG\n\
+              \x20    RUGEN_SIGNING_KEY RUGEN_SIGNING_KEY_FILE RUGEN_OFFICIAL_KEY RUGEN_OFFICIAL_URL RUGEN_OFFICIAL_PULL\n\
+              \x20    RUGEN_ADMIN_TOKEN RUGEN_AUTO_BLOCK_LIARS RUGEN_AUTO_BLOCK_DESYNCS RUGEN_AUTO_BLOCK_ANALYSIS\n\
+              \x20    RUGEN_WORKERS RUGEN_RATE_ACCOUNT RUGEN_RATE_IP RUGEN_RATE_ANON RUGEN_RATE_REGISTER RUGEN_RATE_RELAY RUGEN_RATE_ADMIN RUGEN_HIGH_PING_MS\n\
+@@ -684,6 +690,7 @@ fn run(s: Settings) -> Result<(), Box<dyn std::error::Error>> {
+         motd: s.motd.clone(),
+         color: s.color.clone(),
+         fight_rules: s.fight_rules.clone(),
++        ranked_life: s.ranked_life,
+         udp_public: None,
+         data: Some(s.data.clone()),
+         pkg,
+@@ -836,6 +843,7 @@ mod tests {
+             motd: String::new(),
+             color: String::new(),
+             fight_rules: Vec::new(),
++            ranked_life: None,
+         };
+         let bound: SocketAddr = "0.0.0.0:7001".parse().unwrap();
+         assert_eq!(udp_public(&s, bound), "rugen.example.com:7001");

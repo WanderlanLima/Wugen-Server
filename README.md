@@ -97,6 +97,10 @@ As mudanças no servidor ficam em `patches/`:
   só de conta com usuário. `GET /v1/card/{conta}/image` entrega a quem pedir, e
   `/v1/card/{conta}` leva `image`, o nome dela (muda quando a imagem muda). Fica na
   tabela `card_images` e entra no backup. `rugen-server --remove-image <usuário>` tira.
+- `0017`: vida das ranqueadas. `RUGEN_RANKED_LIFE` (1000 a 10000, de 500 em 500; sem
+  ele, 1000) vale nas lutas da fila ranqueada. Partida rápida segue com 5000 e, nas
+  salas, vale o que quem criou escolheu. No app e no programa fica em Regras da luta, na
+  mesma linha salva (`life_2000`), e não vai em `RUGEN_FIGHT_RULES`: o jogo recusaria.
 
 ## Windows e Linux
 
