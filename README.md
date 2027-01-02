@@ -108,6 +108,15 @@ As mudanças no servidor ficam em `patches/`:
   de envio de sempre. E uma luta da fila começa sem esperar as cópias no servidor quando
   os dois jogos dizem que têm e conferiram todos os arquivos (`checked` em `/ready`).
   Salas (quem assiste baixa daqui) e servidores que refazem lutas contestadas esperam.
+- `0019`: salas abertas (`open: true` ao criar; `/health` leva `open_rooms: true`).
+  Sem limite de pessoas nem de quem assiste, e várias lutas ao mesmo tempo:
+  `POST /room/{código}/challenge` (`key`, `id`, `on`) chama alguém para lutar, e a
+  luta começa quando os dois se chamaram. `GET /room/{código}` leva `open`, com o dono,
+  as lutas (jogadores, lutadores, quem assiste) e os convites. A sala só acaba quando o
+  último sai: sem o dono, outro assume. Jogos de antes disso não entram nela (409). O
+  modo das regras aceita times, `classic+turns2` a `classic+tag4`: cada lado leva de 2 a
+  4 lutadores (`partners` em `/matchup/{id}/pick`), todos conferidos como o primeiro.
+  `RUGEN_LIVE_VIEWERS` sem valor passa a ser sem limite.
 
 ## Windows e Linux
 

@@ -1,0 +1,1494 @@
+diff --git a/src/api.rs b/src/api.rs
+index b9cd6f5..e390d44 100644
+--- a/src/api.rs
++++ b/src/api.rs
+@@ -18,6 +18,8 @@
+ //! POST /room/{code}/leave       {key}
+ //! POST /room/{code}/kick        {key, id}       host only
+ //! POST /room/{code}/rematch     {key}           both players → new match
++//! POST /room/{code}/challenge   {key, id, on?}  open rooms (`open: true` in POST /room):
++//!                               ask a free member for a fight ([`open`])
+ //! POST /room/{code}/options     {key, name, public, rules, max_spectators, password}
+ //!                                               host: options of the next match
+ //! POST /room/{code}/start       {key}           host of a tournament room: draw the
+@@ -38,7 +40,7 @@
+ //! GET  /v1/live/{id}?key=&from= a live match's input stream from frame N, binary
+ //!                               (rugen_proto::stream chunk, the header when N = 0);
+ //!                               private rooms: members only; 409 "this match is full"
+-//!                               past RUGEN_LIVE_VIEWERS (500) viewers
++//!                               past RUGEN_LIVE_VIEWERS (no limit) viewers
+ //! GET  /leaderboard?key=&season=  the live board, or a finished season's final
+ //!                               standings (`finished`, `past` = seasons kept)
+ //!      &fighter=FP | &fighters=1  a per-fighter board (players by their rating
+@@ -174,6 +176,7 @@ use crate::turn::{Turn, TurnConfig};
+ use crate::workers::Workers;
+ 
+ mod accounts;
++mod open;
+ pub use accounts::LoginGuard;
+ 
+ pub struct Request {
+@@ -238,6 +241,10 @@ struct Member {
+     ready: bool,
+     /// The game knows how to fight the bots of a bracket.
+     bots: bool,
++    /// Open rooms: who it asked for a fight.
++    asks: Option<u64>,
++    /// Open rooms: who it fought last, and on which side (0 / 1).
++    last: Option<(u64, u8)>,
+ }
+ 
+ struct Room {
+@@ -264,6 +271,9 @@ struct Room {
+     /// [`ROOM_MAX_AGE_SECS`] old, and its pairs are called once both
+     /// players are here.
+     server_hosted: bool,
++    /// Any number of members and of fights ([`open`]).
++    open: bool,
++    tables: Vec<open::Table>,
+ }
+ 
+ impl Room {
+@@ -287,7 +297,8 @@ impl Room {
+     }
+ 
+     fn spectators(&self) -> u8 {
+-        self.members.iter().filter(|m| m.role == 2).count() as u8
++        let n = self.members.iter().filter(|m| m.role == 2).count();
++        n.min(usize::from(u8::MAX)) as u8
+     }
+ }
+ 
+@@ -543,7 +554,7 @@ fn clean_rules(v: Option<&Value>) -> Rules {
+         .unwrap_or_default();
+     r.rounds = r.rounds.clamp(1, 5);
+     r.round_time = r.round_time.min(999);
+-    if r.mode != "arena" {
++    if r.mode != "arena" && crate::matchup::team_of(&r.mode).is_none() {
+         r.mode = "classic".into();
+     }
+     if r.chars != "mirror" {
+@@ -982,6 +993,8 @@ impl Api {
+                 let mut v = serde_json::to_value(db(self.info())?).unwrap_or(Value::Null);
+                 // brackets can be completed with bots here
+                 v["bots"] = json!(true);
++                // rooms of many fights, and of teams
++                v["open_rooms"] = json!(true);
+                 // a forgotten password has a way back (`recover`)
+                 v["recovery"] = json!(true);
+                 if !self.cfg.color.is_empty() {
+@@ -1052,6 +1065,7 @@ impl Api {
+             ("POST", ["room", code, "leave"]) => self.leave_room(&req, &v, code),
+             ("POST", ["room", code, "kick"]) => self.kick(&req, &v, code),
+             ("POST", ["room", code, "rematch"]) => self.rematch(&req, &v, code),
++            ("POST", ["room", code, "challenge"]) => self.challenge(&req, &v, code),
+             ("POST", ["room", code, "options"]) => self.room_options(&req, &v, code),
+             ("POST", ["room", code, "start"]) => self.start_tournament(&req, &v, code),
+             ("POST", ["room", code, "bot"]) => self.bot_fight(&req, &v, code),
+@@ -1291,6 +1305,15 @@ impl Api {
+                 if hub.is_online(m.account) {
+                     m.last_seen = now;
+                 }
++                let fights = r.tables.iter().any(|t| {
++                    let run = t.running.as_ref();
++                    t.players.contains(&m.account)
++                        && run.is_some_and(|run| self.relay.heard(run.session).is_some())
++                });
++                let quiet = r.open && m.last_seen.elapsed().as_secs() > 15;
++                if fights || (quiet && self.live.watching(m.account)) {
++                    m.last_seen = now;
++                }
+                 if let Some((slots, heard)) = &live
+                     && let Some(i) = slots.iter().position(|&a| a == m.account)
+                 {
+@@ -1309,16 +1332,15 @@ impl Api {
+                 };
+                 m.last_seen.elapsed().as_secs() < limit
+             });
++            r.keep_host();
+         }
+         rooms.retain(|code, r| {
+             let hosted = r.server_hosted || r.player(0).is_some();
+-            let keep = hosted && r.created.elapsed().as_secs() < ROOM_MAX_AGE_SECS;
+-            if !keep && let Some(run) = &r.running {
+-                self.relay.close(run.session);
+-                log::info!(
+-                    "room {code} closed: relay session {:08x} closed",
+-                    run.session
+-                );
++            let young = r.created.elapsed().as_secs() < ROOM_MAX_AGE_SECS;
++            let keep = hosted && (young || r.open);
++            for session in r.sessions().into_iter().filter(|_| !keep) {
++                self.relay.close(session);
++                log::info!("room {code} closed: relay session {session:08x} closed");
+             }
+             keep
+         });
+@@ -1341,9 +1363,43 @@ impl Api {
+     }
+ 
+     fn room_view(&self, store: &Store, code: &str, r: &Room, me: u64) -> RoomInfo {
++        let members = self.room_members(store, r);
++        self.room_view_of(store, code, r, me, members)
++    }
++
++    fn room_members(&self, store: &Store, r: &Room) -> Vec<RoomMember> {
++        let hub = lock(&self.hub);
++        r.members
++            .iter()
++            .map(|m| RoomMember {
++                profile: Self::profile(store, m.account),
++                role: m.role,
++                rtt_ms: hub.rtt(m.account),
++            })
++            .collect()
++    }
++
++    /// (the members are the same for all of them)
++    fn room_view_of(
++        &self,
++        store: &Store,
++        code: &str,
++        r: &Room,
++        me: u64,
++        members: Vec<RoomMember>,
++    ) -> RoomInfo {
++        // an open room: the fight at the member's own table
++        let table = r.table_of(me);
++        let (fight, running) = match r.open {
++            true => (
++                table.and_then(|t| t.matchup),
++                table.and_then(|t| t.running.as_ref()),
++            ),
++            false => (r.matchup, r.running.as_ref()),
++        };
+         // matchups before (never under) the hub lock: push_matchup takes
+         // the hub with matchups held
+-        let matchup = r.matchup.and_then(|id| {
++        let matchup = fight.and_then(|id| {
+             let ms = lock(&self.matchups);
+             ms.get(&id).map(|m| self.matchup_view(store, m, me))
+         });
+@@ -1359,8 +1415,17 @@ impl Api {
+             (Some(_), _) => 2,
+             (None, _) => my_role,
+         };
+-        let host = r.player(0);
+-        let chal = r.player(1);
++        let seats = match (table, r.last_foe(me)) {
++            (Some(t), _) => Some(t.players),
++            (None, Some((foe, 0))) => Some([me, foe]),
++            (None, Some((foe, _))) => Some([foe, me]),
++            (None, None) => None,
++        };
++        let (my_role, host, chal) = match (r.open, seats) {
++            (false, _) => (my_role, r.player(0), r.player(1)),
++            (true, None) => (2, None, None),
++            (true, Some(p)) => (u8::from(p[1] == me), r.member(p[0]), r.member(p[1])),
++        };
+         let p1_char = host.map(|m| m.char_id.clone()).unwrap_or_default();
+         let p2_char = match (chal, r.rules.chars.as_str()) {
+             (Some(_), "mirror") => p1_char.clone(),
+@@ -1382,16 +1447,7 @@ impl Api {
+             )),
+             _ => None,
+         };
+-        let members = r
+-            .members
+-            .iter()
+-            .map(|m| RoomMember {
+-                profile: Self::profile(store, m.account),
+-                role: m.role,
+-                rtt_ms: hub.rtt(m.account),
+-            })
+-            .collect();
+-        let my_ticket = r.running.as_ref().and_then(|run| {
++        let my_ticket = running.and_then(|run| {
+             let slot = run.slots.iter().position(|&a| a == me)?;
+             Some(ticket(run, slot, &self.cfg.udp_public))
+         });
+@@ -1402,14 +1458,14 @@ impl Api {
+             locked: r.password.is_some(),
+             rules: r.rules.clone(),
+             side: my_role + 1,
+-            ready: r.running.is_some(),
++            ready: running.is_some(),
+             p1_char,
+             p2_char,
+             stage: r.rules.stage.clone(),
+             opponent,
+             members,
+             max_spectators: r.max_spectators,
+-            match_id: r.running.as_ref().map_or(0, |run| run.match_id),
++            match_id: running.map_or(0, |run| run.match_id),
+             est_ping_ms,
+             ticket: my_ticket,
+             server_hosted: r.server_hosted,
+@@ -1444,14 +1500,23 @@ impl Api {
+ 
+     /// Push every member its own view of the room.
+     fn broadcast(&self, store: &Store, code: &str, r: &Room) {
+-        let views: Vec<(u64, RoomInfo)> = r
++        let members = self.room_members(store, r);
++        let open = r.open.then(|| self.open_part(r));
++        let views: Vec<(u64, Value)> = r
+             .members
+             .iter()
+-            .map(|m| (m.account, self.room_view(store, code, r, m.account)))
++            .map(|m| {
++                let room = self.room_view_of(store, code, r, m.account, members.clone());
++                let mut v = serde_json::to_value(ServerMsg::Room { room }).unwrap_or(Value::Null);
++                if let Some(open) = &open {
++                    v["room"]["open"] = open.clone();
++                }
++                (m.account, v)
++            })
+             .collect();
+         let hub = lock(&self.hub);
+-        for (account, room) in views {
+-            hub.push(account, &ServerMsg::Room { room });
++        for (account, v) in views {
++            hub.push_json(account, &v);
+         }
+     }
+ 
+@@ -1495,7 +1560,10 @@ impl Api {
+         let s = &self.store;
+         let mut rooms = lock(&self.rooms);
+         self.expire_rooms(&mut rooms);
+-        let mut list: Vec<(bool, std::cmp::Reverse<Instant>, RoomSummary)> = rooms
++        for r in rooms.values_mut() {
++            self.clear_tables(r);
++        }
++        let mut list: Vec<(bool, std::cmp::Reverse<Instant>, Value)> = rooms
+             .iter()
+             .filter(|(_, r)| r.public)
+             .map(|(code, r)| {
+@@ -1507,36 +1575,44 @@ impl Api {
+                         ..ProfileInfo::default()
+                     });
+                 }
+-                (
+-                    r.api != req.api,
+-                    std::cmp::Reverse(r.created),
+-                    RoomSummary {
+-                        code: code.clone(),
+-                        name: crate::compat::listed_name(&r.name, r.api, req.api),
+-                        host: host.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+-                        host_verified: host.as_ref().is_some_and(|p| p.verified),
+-                        rules: r.rules.clone(),
+-                        players: r.members.iter().filter(|m| m.role < 2).count() as u8,
+-                        spectators: r.spectators(),
+-                        max_spectators: r.max_spectators,
+-                        locked: r.password.is_some(),
+-                        in_match: r.running.is_some(),
+-                        live_match: r.running.as_ref().map_or(0, |run| run.match_id),
+-                        api: r.api,
+-                        tournament: r.tournament.as_ref().map(|t| rugen_proto::TournamentBrief {
+-                            size: t.size,
+-                            entrants: match &t.bracket {
+-                                Some(b) => b.seeds.len(),
+-                                None => t.entrants.len(),
+-                            } as u8,
+-                            state: t.state().into(),
+-                        }),
++                let running = (r.running.as_ref())
++                    .or_else(|| r.tables.iter().find_map(|t| t.running.as_ref()));
++                let summary = RoomSummary {
++                    code: code.clone(),
++                    name: crate::compat::listed_name(&r.name, r.api, req.api),
++                    host: host.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
++                    host_verified: host.as_ref().is_some_and(|p| p.verified),
++                    rules: r.rules.clone(),
++                    players: match r.open {
++                        true => r.members.len().min(255) as u8,
++                        false => r.members.iter().filter(|m| m.role < 2).count() as u8,
+                     },
+-                )
++                    spectators: r.spectators(),
++                    max_spectators: r.max_spectators,
++                    locked: r.password.is_some(),
++                    in_match: running.is_some(),
++                    live_match: running.map_or(0, |run| run.match_id),
++                    api: r.api,
++                    tournament: r.tournament.as_ref().map(|t| rugen_proto::TournamentBrief {
++                        size: t.size,
++                        entrants: match &t.bracket {
++                            Some(b) => b.seeds.len(),
++                            None => t.entrants.len(),
++                        } as u8,
++                        state: t.state().into(),
++                    }),
++                };
++                let mut v = serde_json::to_value(summary).unwrap_or(Value::Null);
++                if r.open {
++                    v["open"] = true.into();
++                    v["people"] = r.members.len().into();
++                    v["fights"] = r.tables.len().into();
++                }
++                (r.api != req.api, std::cmp::Reverse(r.created), v)
+             })
+             .collect();
+         list.sort_by_key(|(other, t, _)| (*other, *t));
+-        let list: Vec<RoomSummary> = list.into_iter().take(100).map(|(.., r)| r).collect();
++        let list: Vec<Value> = list.into_iter().take(100).map(|(.., r)| r).collect();
+         ok(&list)
+     }
+ 
+@@ -1578,7 +1654,7 @@ impl Api {
+             return Err(err(409, "too many rooms"));
+         }
+         // one hosted room per player
+-        rooms.retain(|_, r| r.player(0).is_none_or(|h| h.account != me.id));
++        self.leave_hosted(s, &mut rooms, me.id);
+         let mut code = random_code();
+         while rooms.contains_key(&code) {
+             code = random_code();
+@@ -1601,6 +1677,7 @@ impl Api {
+                 t.entrants.push(me.id);
+                 t
+             });
++        let open = tour.is_none() && v.get("open").and_then(Value::as_bool) == Some(true);
+         let room = Room {
+             name,
+             public: v.get("public").and_then(Value::as_bool).unwrap_or(true),
+@@ -1620,6 +1697,8 @@ impl Api {
+                 last_seen: Instant::now(),
+                 ready: true,
+                 bots: true,
++                asks: None,
++                last: None,
+             }],
+             kicked: Vec::new(),
+             created: Instant::now(),
+@@ -1629,8 +1708,10 @@ impl Api {
+             engine: req.engine.clone(),
+             tournament: tour,
+             server_hosted: false,
++            open,
++            tables: Vec::new(),
+         };
+-        let view = self.room_view(s, &code, &room, me.id);
++        let view = self.room_json(s, &code, &room, me.id);
+         rooms.insert(code.clone(), room);
+         log::info!("room {code} created by {}", me.id);
+         ok(&view)
+@@ -1666,6 +1747,14 @@ impl Api {
+             {
+                 return Err(err(409, &crate::compat::engine_refusal(mine, host)));
+             }
++            // a game from before the open rooms has no screen for one
++            if r.open && v.get("open").and_then(Value::as_bool) != Some(true) {
++                return Err(err(
++                    409,
++                    "esta sala é das novas, com várias lutas: atualize o Wugen \
++                     (an open room: update Wugen to join)",
++                ));
++            }
+             if let Some(phc) = &r.password {
+                 let given = str_field(v, "password", 64).unwrap_or_default();
+                 if !password::verify(&given, phc) {
+@@ -1686,7 +1775,9 @@ impl Api {
+                 (t.state() == "open" && !t.full())
+                     || (r.server_hosted && t.state() != "done" && t.entrants.contains(&me.id))
+             });
+-            let role = if r.tournament.is_some() && !spectate && entrant {
++            let role = if r.open {
++                2
++            } else if r.tournament.is_some() && !spectate && entrant {
+                 ROLE_ENTRANT
+             } else if r.tournament.is_none() && !spectate && r.player(1).is_none() {
+                 1
+@@ -1704,6 +1795,8 @@ impl Api {
+                 last_seen: Instant::now(),
+                 ready: true,
+                 bots: v.get("bots").and_then(Value::as_bool) == Some(true),
++                asks: None,
++                last: None,
+             });
+             log::info!("room {code}: {} joined as role {role}", me.id);
+             if role == ROLE_ENTRANT
+@@ -1715,9 +1808,13 @@ impl Api {
+             if role == 1 && r.running.is_none() && r.matchup.is_none() {
+                 self.start_match(s, r, &code)?;
+             }
++            if r.open && !spectate {
++                self.clear_tables(r);
++                self.first_fight(s, r, &code, me.id)?;
++            }
+             self.broadcast(s, &code, r);
+         }
+-        ok(&self.room_view(s, &code, r, me.id))
++        ok(&self.room_json(s, &code, r, me.id))
+     }
+ 
+     fn poll_room(&self, req: &Request, v: &Value, code: &str) -> Res {
+@@ -1747,14 +1844,28 @@ impl Api {
+         {
+             self.tick_tournament(s, &code, r)?;
+         }
++        if let Some(r) = rooms.get_mut(&code) {
++            self.clear_tables(r);
++        }
+         let r = rooms.get(&code).ok_or_else(|| err(404, "no such room"))?;
+         if r.member(me.id).is_none() {
+             return Err(err(401, "not in this room"));
+         }
+-        let mut view = serde_json::to_value(self.room_view(s, &code, r, me.id))
+-            .map_err(|e| err(500, &e.to_string()))?;
+-        // the players who asked for a rematch: the other one is waiting for it
+-        if r.tournament.is_none() {
++        let mut view = self.room_json(s, &code, r, me.id);
++        if r.open {
++            // the pair of the last fight, each asking the other
++            let pair = r.last_foe(me.id).map(|(foe, _)| [me.id, foe]);
++            view["rematch"] = (pair.iter().flatten())
++                .filter(|&&a| {
++                    let m = r.member(a).and_then(|m| m.asks);
++                    m.is_some_and(|to| pair.is_some_and(|p| p.contains(&to)))
++                })
++                .copied()
++                .collect();
++            view["can_unask"] = true.into();
++            view["can_edit"] = r.player(0).is_some_and(|h| h.account == me.id).into();
++        } else if r.tournament.is_none() {
++            // the players who asked for a rematch: the other one is waiting for it
+             view["rematch"] = r
+                 .members
+                 .iter()
+@@ -1796,7 +1907,14 @@ impl Api {
+         let me = self.auth(s, req, v)?;
+         let code = code.trim().to_ascii_uppercase();
+         let mut rooms = lock(&self.rooms);
+-        if let Some(r) = rooms.get_mut(&code) {
++        if let Some(r) = rooms.get_mut(&code).filter(|r| r.open) {
++            self.leaves_open(s, r, me.id, "your opponent left");
++            if r.members.is_empty() {
++                rooms.remove(&code);
++            } else {
++                self.broadcast(s, &code, r);
++            }
++        } else if let Some(r) = rooms.get_mut(&code) {
+             self.fail_matchup_of(s, r, me.id, "your opponent left");
+             r.members.retain(|m| m.account != me.id);
+             if let Some(t) = r.tournament.as_mut()
+@@ -1847,6 +1965,9 @@ impl Api {
+         if target == me.id {
+             return Err(err(400, "use leave"));
+         }
++        if r.open {
++            self.leaves_open(s, r, target, "a player was removed");
++        }
+         self.fail_matchup_of(s, r, target, "a player was removed");
+         r.members.retain(|m| m.account != target);
+         if let Some(t) = r.tournament.as_mut()
+@@ -1865,7 +1986,7 @@ impl Api {
+         }
+         lock(&self.hub).push(target, &ServerMsg::Kicked { code: code.clone() });
+         self.broadcast(s, &code, r);
+-        ok(&self.room_view(s, &code, r, me.id))
++        ok(&self.room_json(s, &code, r, me.id))
+     }
+ 
+     /// The host changes the room it made. Fields left out stay as they are
+@@ -1923,8 +2044,9 @@ impl Api {
+             if rules != r.rules {
+                 r.rules = rules;
+                 // a rematch was asked for under the old rules
+-                for m in r.members.iter_mut().filter(|m| m.role < 2) {
++                for m in r.members.iter_mut().filter(|m| r.open || m.role < 2) {
+                     m.ready = false;
++                    m.asks = None;
+                 }
+             }
+         }
+@@ -1933,7 +2055,7 @@ impl Api {
+         }
+         log::info!("room {code}: options changed");
+         self.broadcast(s, &code, r);
+-        ok(&self.room_view(s, &code, r, me.id))
++        ok(&self.room_json(s, &code, r, me.id))
+     }
+ 
+     fn rematch(&self, req: &Request, v: &Value, code: &str) -> Res {
+@@ -1947,6 +2069,16 @@ impl Api {
+         if r.tournament.is_some() {
+             return Err(err(409, "the server calls the matches of a bracket"));
+         }
++        if r.open {
++            self.clear_tables(r);
++            let (foe, _) = r
++                .last_foe(me.id)
++                .ok_or_else(|| err(409, "your opponent is not free"))?;
++            let on = v.get("on").and_then(Value::as_bool) != Some(false);
++            self.ask(s, r, &code, me.id, foe, on)?;
++            self.broadcast(s, &code, r);
++            return ok(&self.room_json(s, &code, r, me.id));
++        }
+         let m = r
+             .members
+             .iter_mut()
+@@ -1960,7 +2092,7 @@ impl Api {
+             self.start_match(s, r, &code)?;
+             self.broadcast(s, &code, r);
+         }
+-        ok(&self.room_view(s, &code, r, me.id))
++        ok(&self.room_json(s, &code, r, me.id))
+     }
+ 
+     // ---- live matches
+@@ -1976,6 +2108,9 @@ impl Api {
+             .get("from")
+             .and_then(|f| f.parse::<u32>().ok())
+             .unwrap_or(0);
++        if !self.live.may_watch(id, me.id) {
++            self.let_watch(id, me.id);
++        }
+         match self
+             .live
+             .chunk_for(id, from, crate::live::MAX_CHUNK_FRAMES, me.id)
+@@ -2235,7 +2370,7 @@ impl Api {
+         );
+         self.tick_tournament(s, &code, r)?;
+         self.broadcast(s, &code, r);
+-        ok(&self.room_view(s, &code, r, me.id))
++        ok(&self.room_json(s, &code, r, me.id))
+     }
+ 
+     /// `POST /room/{code}/bot`: a player's fight against a bot, fought on
+@@ -3163,6 +3298,8 @@ impl Api {
+             engine: None,
+             tournament: Some(t),
+             server_hosted: true,
++            open: false,
++            tables: Vec::new(),
+         };
+         log::warn!(
+             "admin: tournament room {code} of {} ({} entrants) hosted by the server",
+@@ -3401,7 +3538,10 @@ impl Api {
+     }
+ 
+     fn fail_matchup_of(&self, store: &Store, r: &Room, account: u64, why: &str) {
+-        let Some(id) = r.matchup else { return };
++        let table = r.table_of(account).and_then(|t| t.matchup);
++        let Some(id) = r.matchup.or(table) else {
++            return;
++        };
+         let mut ms = lock(&self.matchups);
+         if let Some(m) = ms.get_mut(&id)
+             && m.side_of(account).is_some()
+@@ -3505,8 +3645,25 @@ impl Api {
+                         return Ok(Response::json(200, &self.matchup_json(s, m, me.id)));
+                     }
+                 }
++                // the rest of its team, as many as the room plays with
++                let mut partners = Vec::new();
++                for x in v
++                    .get("partners")
++                    .and_then(Value::as_array)
++                    .into_iter()
++                    .flatten()
++                {
++                    let d: FighterDecl = serde_json::from_value(x.clone())
++                        .map_err(|e| err(400, &format!("partner: {e}")))?;
++                    let d = check_decl(&d, "char", self.cfg.pkg.max_pkg);
++                    partners.push(d.map_err(|e| err(400, &e))?);
++                }
+                 if let Some(f) = fighter {
++                    if partners.len() + 1 != m.team_size() {
++                        return Err(err(400, "pick as many fighters as the room plays with"));
++                    }
+                     m.picks[side] = Some(f);
++                    m.partners[side] = partners;
+                 }
+                 // `uploads: false`: this player sends nothing (no online
+                 // consent); absent (older clients) = it uploads
+@@ -3615,6 +3772,7 @@ impl Api {
+         let mut slots = m.players.to_vec();
+         if let Some(r) = &room
+             && r.tournament.is_none()
++            && !r.open
+         {
+             m.spectators = r
+                 .members
+@@ -3624,7 +3782,7 @@ impl Api {
+                 .collect();
+             slots.extend(&m.spectators);
+         }
+-        let name = |i: usize| m.fighter(i).map(|d| d.name.clone()).unwrap_or_default();
++        let name = |i: usize| m.team_name(i);
+         let setup = json!({
+             "p1_char": name(0), "p2_char": name(1),
+             "stage": m.stage.as_ref().map(|d| d.name.clone()).unwrap_or_default(),
+@@ -3642,7 +3800,8 @@ impl Api {
+         })
+         .to_string();
+         db(store.set_setup(m.id, &setup))?;
+-        db(store.touch_packages(&[&p1, &p2, &st]))?;
++        let all: Vec<&str> = [&p1, &p2, &st].iter().flat_map(|f| f.split('+')).collect();
++        db(store.touch_packages(&all))?;
+         let (session, tokens) = self
+             .relay
+             .create(&slots)
+@@ -3681,7 +3840,18 @@ impl Api {
+                     .unwrap_or_default(),
+                 seed: rugen_proto::stream::online_seed(m.id),
+                 rules: m.rules.clone(),
+-                fighters: [content(m.fighter(0)), content(m.fighter(1))],
++                // (a team in one: fingerprints and names joined, sizes summed)
++                fighters: [0, 1].map(|i| {
++                    let team: Vec<_> = m.team(i).map(|d| content(Some(d))).collect();
++                    let join = |f: fn(&rugen_proto::stream::StreamContent) -> &str, with: &str| {
++                        team.iter().map(f).collect::<Vec<_>>().join(with)
++                    };
++                    rugen_proto::stream::StreamContent {
++                        fingerprint: join(|c| &c.fingerprint, "+"),
++                        name: join(|c| &c.name, " + "),
++                        size: team.iter().map(|c| c.size).sum(),
++                    }
++                }),
+                 stage: content(m.stage.as_ref()),
+                 players: [player(m.players[0]), player(m.players[1])],
+                 ranked: m.ranked,
+@@ -3703,8 +3873,15 @@ impl Api {
+             turn,
+         };
+         if let Some(r) = room {
+-            r.running = Some(run.clone());
+-            r.matchup = None;
++            if r.open {
++                if let Some(t) = r.tables.iter_mut().find(|t| t.matchup == Some(m.id)) {
++                    t.running = Some(run.clone());
++                    t.matchup = None;
++                }
++            } else {
++                r.running = Some(run.clone());
++                r.matchup = None;
++            }
+         }
+         if let Some(after) = m.after.take() {
+             self.room_after(store, rooms, m, after, run.clone());
+@@ -3734,7 +3911,7 @@ impl Api {
+             return;
+         }
+         // one hosted room per player
+-        rooms.retain(|_, r| r.player(0).is_none_or(|h| h.account != m.players[0]));
++        rooms.retain(|_, r| r.open || r.player(0).is_none_or(|h| h.account != m.players[0]));
+         let name = m.players.map(|id| Self::profile(store, id).name);
+         let mut role = 0;
+         let members = after.chars.map(|char_id| {
+@@ -3746,6 +3923,8 @@ impl Api {
+                 last_seen: Instant::now(),
+                 ready: false,
+                 bots: false,
++                asks: None,
++                last: None,
+             }
+         });
+         log::info!("room {} follows quick match {}", after.code, m.id);
+@@ -3766,6 +3945,8 @@ impl Api {
+                 engine: after.engine,
+                 tournament: None,
+                 server_hosted: false,
++                open: false,
++                tables: Vec::new(),
+             },
+         );
+     }
+@@ -8196,4 +8377,190 @@ pub(crate) mod tests {
+         assert!(id > 0);
+         client_api(crate::compat::API);
+     }
++
++    /// An open room with five in it: who, their keys and the code.
++    fn open_room(api: &Api, rules: Value) -> (Vec<(u64, String)>, String) {
++        let who: Vec<(u64, String)> = (0..5).map(|_| register(api)).collect();
++        let r = json_of(api.handle(req(
++            "POST",
++            "/room",
++            json!({"key": who[0].1, "open": true, "public": false, "rules": rules}),
++        )));
++        let code = r["code"].as_str().unwrap().to_string();
++        assert_eq!(r["open"]["host"], who[0].0);
++        for (_, k) in &who[1..] {
++            json_of(api.handle(req(
++                "POST",
++                &format!("/room/{code}/join"),
++                json!({"key": k, "open": true}),
++            )));
++        }
++        (who, code)
++    }
++
++    fn room_of(api: &Api, code: &str, key: &str) -> Value {
++        json_of(api.handle(req("GET", &format!("/room/{code}?key={key}"), Value::Null)))
++    }
++
++    #[test]
++    fn an_open_room_holds_fights_at_once_and_everybody_watches_any() {
++        let api = api();
++        let (who, code) = open_room(&api, json!({}));
++        let key = |i: usize| who[i].1.as_str();
++        let post = |path: &str, body: Value| {
++            api.handle(req("POST", &format!("/room/{code}/{path}"), body))
++        };
++        // the first to come fights the host, the others are free
++        let v = room_of(&api, &code, key(1));
++        assert_eq!(
++            (&v["side"], &v["members"][4]["role"]),
++            (&json!(2), &json!(2))
++        );
++        let first = v["matchup"]["id"].as_u64().unwrap();
++        let v = room_of(&api, &code, key(4));
++        assert_eq!(v["side"], 3);
++        assert!(v["matchup"].is_null());
++        assert_eq!(v["open"]["fights"].as_array().unwrap().len(), 1);
++        // a busy member cannot be asked, a free one can
++        let ask = |i: usize, to: usize| post("challenge", json!({"key": key(i), "id": who[to].0}));
++        assert_eq!(ask(2, 0).status, 409);
++        let v = json_of(ask(2, 3));
++        assert_eq!(v["open"]["asks"], json!([[who[2].0, who[3].0]]));
++        let v = json_of(ask(3, 2));
++        let second = v["matchup"]["id"].as_u64().unwrap();
++        assert_eq!(
++            (v["side"].clone(), &v["open"]["asks"]),
++            (json!(2), &json!([]))
++        );
++        let kit = Kit::new();
++        play_matchup(&api, first, [key(0), key(1)], &kit);
++        play_matchup(&api, second, [key(2), key(3)], &kit);
++        let v = room_of(&api, &code, key(4));
++        let fights = v["open"]["fights"].as_array().unwrap();
++        assert_eq!(fights.len(), 2);
++        assert!(fights.iter().all(|f| f["fighting"] == true), "{v}");
++        assert_eq!(fights[0]["chars"], json!(["Alpha", "Beta"]));
++        // the free one, and one that came after both began, watch either
++        let late = register(&api);
++        assert_eq!(
++            post("join", json!({"key": late.1})).status,
++            409,
++            "an older game"
++        );
++        json_of(post(
++            "join",
++            json!({"key": late.1, "spectate": true, "open": true}),
++        ));
++        let live = |k: &str, id: u64| {
++            api.handle(req(
++                "GET",
++                &format!("/v1/live/{id}?key={k}&from=0"),
++                Value::Null,
++            ))
++            .status
++        };
++        for id in [first, second] {
++            assert_eq!((live(key(4), id), live(&late.1, id)), (200, 200));
++            assert_eq!(live(&register(&api).1, id), 404, "a private room");
++        }
++        // one fight ends: its two are free and may go again
++        let s = lock(&api.rooms)[&code].sessions();
++        api.relay.close(s[1]);
++        let v = room_of(&api, &code, key(2));
++        assert_eq!(v["open"]["fights"].as_array().unwrap().len(), 1);
++        assert_eq!(
++            (&v["side"], &v["opponent"]["id"]),
++            (&json!(1), &json!(who[3].0))
++        );
++        json_of(post("rematch", json!({"key": key(2)})));
++        assert_eq!(room_of(&api, &code, key(3))["rematch"], json!([who[2].0]));
++        let v = json_of(post("rematch", json!({"key": key(3)})));
++        assert_ne!(v["matchup"]["id"].as_u64().unwrap(), second);
++    }
++
++    #[test]
++    fn an_open_room_goes_on_without_its_host() {
++        let api = api();
++        let (who, code) = open_room(&api, json!({}));
++        let leave = |i: usize| {
++            json_of(api.handle(req(
++                "POST",
++                &format!("/room/{code}/leave"),
++                json!({"key": who[i].1}),
++            )))
++        };
++        leave(0);
++        let v = room_of(&api, &code, &who[1].1);
++        assert_eq!(v["open"]["host"], who[1].0);
++        assert_eq!((&v["can_edit"], &v["side"]), (&json!(true), &json!(3)));
++        assert_eq!(v["open"]["fights"], json!([]), "its fight went with it");
++        // making a room of one's own leaves this one
++        json_of(api.handle(req("POST", "/room", json!({"key": who[1].1, "open": true}))));
++        assert_eq!(room_of(&api, &code, &who[2].1)["open"]["host"], who[2].0);
++        for i in 2..5 {
++            leave(i);
++        }
++        assert!(!lock(&api.rooms).contains_key(&code));
++    }
++
++    #[test]
++    fn rooms_play_in_teams() {
++        let mode = |m: &str| clean_rules(Some(&json!({"mode": m}))).mode;
++        assert_eq!(mode("classic+turns3"), "classic+turns3");
++        assert_eq!(mode("classic+tag2"), "classic+tag2");
++        for m in [
++            "classic+simul2",
++            "classic+tag9",
++            "classic+",
++            "classic+é",
++            "x",
++        ] {
++            assert_eq!(mode(m), "classic", "{m}");
++        }
++        let api = api();
++        let (who, code) = open_room(&api, json!({"mode": "classic+tag2"}));
++        let keys = [who[0].1.as_str(), who[1].1.as_str()];
++        let v = room_of(&api, &code, keys[0]);
++        let id = v["matchup"]["id"].as_u64().unwrap();
++        let kit = Kit::new();
++        let (a, b) = (&kit.a.0, &kit.b.0);
++        let pick = |k: &str, f: &FighterDecl, rest: Vec<&FighterDecl>| {
++            api.handle(req(
++                "POST",
++                &format!("/matchup/{id}/pick"),
++                json!({"key": k, "fighter": f, "partners": rest, "stage": kit.stage.0}),
++            ))
++        };
++        assert_eq!(pick(keys[0], a, vec![]).status, 400, "one is no team");
++        json_of(pick(keys[0], a, vec![b]));
++        let v = json_of(pick(keys[1], b, vec![a]));
++        assert_eq!(
++            (&v["phase"], &v["verdict"]["kind"]),
++            (&json!("confirm"), &json!("fair"))
++        );
++        assert_eq!(v["partners"][0][0]["name"], "Beta");
++        assert_eq!(v["missing"].as_array().unwrap().len(), 3);
++        for k in keys {
++            json_of(api.handle(req(
++                "POST",
++                &format!("/matchup/{id}/accept"),
++                json!({"key": k}),
++            )));
++        }
++        upload_kit(&api, keys, &kit);
++        let (fa, fb) = (&a.fingerprint, &b.fingerprint);
++        for k in keys {
++            json_of(api.handle(req(
++                "POST",
++                &format!("/matchup/{id}/ready"),
++                json!({"key": k, "ready": {
++                    "p1": format!("{fa}+{fb}"), "p2": format!("{fb}+{fa}"),
++                    "stage": kit.stage.0.fingerprint, "engine": "rugen 9", "rules": v["rules"],
++                }}),
++            )));
++        }
++        let v = room_of(&api, &code, keys[0]);
++        assert!(v["ticket"].is_object(), "{v}");
++        assert_eq!(v["open"]["fights"][0]["chars"][0], "Alpha + Beta");
++    }
+ }
+diff --git a/src/api/open.rs b/src/api/open.rs
+new file mode 100644
+index 0000000..f88da64
+--- /dev/null
++++ b/src/api/open.rs
+@@ -0,0 +1,276 @@
++//! Open rooms (`"open": true` when created): a place to meet instead of one
++//! fight. Any number of members; whoever is free challenges whoever is
++//! free, so several fights run at once, each at a table of its own, and the
++//! others watch whichever they like through its input log (`/v1/live/{id}`).
++//! The room goes on without the one who made it: the next member hosts.
++
++use super::*;
++
++/// One fight of an open room.
++pub struct Table {
++    pub players: [u64; 2],
++    /// In its matchup phase (pick / confirm / sync), then the match.
++    pub matchup: Option<u64>,
++    pub running: Option<Running>,
++}
++
++impl Room {
++    pub(super) fn table_of(&self, account: u64) -> Option<&Table> {
++        self.tables.iter().find(|t| t.players.contains(&account))
++    }
++
++    /// An open room without a host: whoever came first after them is it.
++    pub(super) fn keep_host(&mut self) {
++        if self.open
++            && self.player(0).is_none()
++            && let Some(m) = self.members.first_mut()
++        {
++            m.role = 0;
++        }
++    }
++
++    /// The relay sessions of every match running here.
++    pub(super) fn sessions(&self) -> Vec<u32> {
++        self.running
++            .iter()
++            .chain(self.tables.iter().filter_map(|t| t.running.as_ref()))
++            .map(|r| r.session)
++            .collect()
++    }
++
++    /// Who a member last fought here and on which side, while both are free
++    /// (the rematch).
++    pub(super) fn last_foe(&self, me: u64) -> Option<(u64, u8)> {
++        let (foe, side) = self.member(me)?.last?;
++        let free = self.member(foe).is_some() && self.table_of(foe).is_none();
++        (free && self.table_of(me).is_none()).then_some((foe, side))
++    }
++}
++
++impl Api {
++    /// Tables whose match ended (or never began) are free again.
++    pub(super) fn clear_tables(&self, r: &mut Room) {
++        if r.tables.is_empty() {
++            return;
++        }
++        let ms = lock(&self.matchups);
++        let over = |t: &Table| match (&t.running, t.matchup) {
++            (Some(run), _) => !self.live.running(run.match_id),
++            (None, Some(id)) => ms.get(&id).is_none_or(|m| m.failed.is_some()),
++            (None, None) => true,
++        };
++        let (gone, kept) = std::mem::take(&mut r.tables)
++            .into_iter()
++            .partition::<Vec<_>, _>(|t| over(t));
++        r.tables = kept;
++        for t in gone {
++            for m in &mut r.members {
++                if let Some(side) = t.players.iter().position(|&p| p == m.account) {
++                    m.last = Some((t.players[1 - side], side as u8));
++                    m.last_seen = m.last_seen.max(Instant::now());
++                }
++            }
++        }
++    }
++
++    /// A fight between two free members.
++    fn open_table(
++        &self,
++        store: &Store,
++        r: &mut Room,
++        code: &str,
++        players: [u64; 2],
++    ) -> Result<(), Response> {
++        let char_of = |a: u64| r.member(a).map(|m| m.char_id.clone()).unwrap_or_default();
++        let setup = json!({
++            "p1_char": char_of(players[0]), "p2_char": char_of(players[1]), "rules": r.rules,
++        })
++        .to_string();
++        let id = db(store.new_match(players, false, &setup))?;
++        let m = Matchup::new(id, players, false, r.rules.clone(), Some(code.to_string()));
++        lock(&self.matchups).insert(id, m);
++        r.tables.push(Table {
++            players,
++            matchup: Some(id),
++            running: None,
++        });
++        for m in &mut r.members {
++            let fights = players.contains(&m.account);
++            if fights || m.asks.is_some_and(|a| players.contains(&a)) {
++                m.asks = None;
++            }
++            if fights {
++                m.last = None;
++            }
++        }
++        log::info!("room {code}: match {id} in matchup phase");
++        Ok(())
++    }
++
++    /// Somebody came to an open room: with only the host there, and free,
++    /// the two fight at once.
++    pub(super) fn first_fight(
++        &self,
++        store: &Store,
++        r: &mut Room,
++        code: &str,
++        me: u64,
++    ) -> Result<(), Response> {
++        let Some(host) = r.player(0).map(|m| m.account) else {
++            return Ok(());
++        };
++        if r.members.len() == 2 && r.tables.is_empty() && host != me {
++            self.open_table(store, r, code, [host, me])?;
++        }
++        Ok(())
++    }
++
++    /// `POST /room/{code}/challenge {key, id, on?}`: ask a free member for a
++    /// fight (`on: false` takes it back). Both asking each other begins it.
++    pub(super) fn challenge(&self, req: &Request, v: &Value, code: &str) -> Res {
++        let s = &self.store;
++        let me = self.auth(s, req, v)?;
++        let foe = v
++            .get("id")
++            .and_then(Value::as_u64)
++            .ok_or_else(|| err(400, "id required"))?;
++        let on = v.get("on").and_then(Value::as_bool) != Some(false);
++        let code = code.trim().to_ascii_uppercase();
++        let mut rooms = lock(&self.rooms);
++        let r = rooms
++            .get_mut(&code)
++            .ok_or_else(|| err(404, "no such room"))?;
++        self.ask(s, r, &code, me.id, foe, on)?;
++        self.broadcast(s, &code, r);
++        ok(&self.room_json(s, &code, r, me.id))
++    }
++
++    pub(super) fn ask(
++        &self,
++        s: &Store,
++        r: &mut Room,
++        code: &str,
++        me: u64,
++        foe: u64,
++        on: bool,
++    ) -> Result<(), Response> {
++        if !r.open {
++            return Err(err(409, "this room holds one fight"));
++        }
++        self.clear_tables(r);
++        if r.member(me).is_none() {
++            return Err(err(401, "not in this room"));
++        }
++        if on {
++            if foe == me || r.member(foe).is_none() {
++                return Err(err(404, "that player left the room"));
++            }
++            if r.table_of(me).is_some() {
++                return Err(err(409, "you are in a fight"));
++            }
++            if r.table_of(foe).is_some() {
++                return Err(err(409, "that player is in a fight"));
++            }
++        }
++        let wanted = r.member(foe).is_some_and(|m| m.asks == Some(me));
++        if let Some(m) = r.members.iter_mut().find(|m| m.account == me) {
++            m.last_seen = Instant::now();
++            m.asks = on.then_some(foe);
++        }
++        if on && wanted {
++            // who asked first is P1 (and brings the stage)
++            self.open_table(s, r, code, [foe, me])?;
++        }
++        Ok(())
++    }
++
++    /// Take `account` out of an open room: its fight is over, and somebody
++    /// else hosts if it did.
++    pub(super) fn leaves_open(&self, s: &Store, r: &mut Room, account: u64, why: &str) {
++        self.fail_matchup_of(s, r, account, why);
++        if let Some(run) = r.table_of(account).and_then(|t| t.running.as_ref()) {
++            self.relay.close(run.session);
++        }
++        self.clear_tables(r);
++        r.tables.retain(|t| !t.players.contains(&account));
++        r.members.retain(|m| m.account != account);
++        for m in &mut r.members {
++            m.asks = m.asks.filter(|&a| a != account);
++            m.last = m.last.filter(|l| l.0 != account);
++        }
++        r.keep_host();
++    }
++
++    /// The caller makes a room of its own: it leaves the open ones it
++    /// hosts, and a room of one fight closes.
++    pub(super) fn leave_hosted(&self, s: &Store, rooms: &mut HashMap<String, Room>, me: u64) {
++        let hosts = |r: &Room| r.player(0).is_some_and(|h| h.account == me);
++        rooms.retain(|code, r| {
++            if !hosts(r) {
++                return true;
++            }
++            if !r.open {
++                return false;
++            }
++            self.leaves_open(s, r, me, "your opponent left");
++            self.broadcast(s, code, r);
++            !r.members.is_empty()
++        });
++    }
++
++    /// The match a private open room's member asks for: anyone in the room
++    /// may watch it, however late they came.
++    pub(super) fn let_watch(&self, id: u64, me: u64) {
++        let rooms = lock(&self.rooms);
++        let here = |r: &Room| {
++            r.open
++                && r.member(me).is_some()
++                && (r.tables.iter()).any(|t| t.running.as_ref().is_some_and(|x| x.match_id == id))
++        };
++        if rooms.values().any(here) {
++            self.live.admit(id, me);
++        }
++    }
++
++    /// A room as its members get it: [`RoomInfo`] and, of an open one,
++    /// `open {host fights[] {match_id players chars state frames viewers}
++    /// asks[] [from, to] teams}`.
++    pub(super) fn room_json(&self, store: &Store, code: &str, r: &Room, me: u64) -> Value {
++        let view = self.room_view(store, code, r, me);
++        let mut v = serde_json::to_value(view).unwrap_or(Value::Null);
++        if r.open {
++            v["open"] = self.open_part(r);
++        }
++        v
++    }
++
++    pub(super) fn open_part(&self, r: &Room) -> Value {
++        let fights: Vec<Value> = r
++            .tables
++            .iter()
++            .map(|t| {
++                let id = t.running.as_ref().map(|run| run.match_id);
++                let (chars, frames, viewers) =
++                    id.and_then(|id| self.live.brief(id)).unwrap_or_default();
++                json!({
++                    "match_id": id.or(t.matchup).unwrap_or(0),
++                    "players": t.players,
++                    "chars": chars,
++                    "fighting": id.is_some(),
++                    "frames": frames,
++                    "viewers": viewers,
++                })
++            })
++            .collect();
++        let asks: Vec<[u64; 2]> = r
++            .members
++            .iter()
++            .filter_map(|m| Some([m.account, m.asks?]))
++            .collect();
++        json!({
++            "host": r.player(0).map_or(0, |m| m.account),
++            "fights": fights,
++            "asks": asks,
++        })
++    }
++}
+diff --git a/src/live.rs b/src/live.rs
+index df46e7c..115b8ba 100644
+--- a/src/live.rs
++++ b/src/live.rs
+@@ -20,7 +20,7 @@
+ //! Fan-out is pull and batched: a viewer asks `GET /v1/live/{id}?from=N`
+ //! about every 0.4 s (the game) and gets every frame since `N` in one
+ //! response, so a viewer costs ~2.5 small responses a second, never one
+-//! message per frame. At most `RUGEN_LIVE_VIEWERS` (500) viewers per match:
++//! message per frame. At most `RUGEN_LIVE_VIEWERS` (no limit) viewers per match:
+ //! one more is refused with [`FULL`] (a viewer keeps its seat while it
+ //! keeps asking).
+ 
+@@ -37,7 +37,7 @@ pub const MAX_CHUNK_FRAMES: usize = 60 * 60 * 5;
+ /// A viewer counts as watching for this long after its last request.
+ const VIEWER_SECS: u64 = 10;
+ /// Viewers per match unless `RUGEN_LIVE_VIEWERS` says.
+-pub const DEFAULT_VIEWERS: usize = 500;
++pub const DEFAULT_VIEWERS: usize = usize::MAX;
+ /// What a viewer past the cap is told.
+ pub const FULL: &str = "this match is full: too many people are watching it, try another one";
+ 
+@@ -125,7 +125,7 @@ impl Live {
+         }
+     }
+ 
+-    /// `RUGEN_LIVE_MB` (default 64), `RUGEN_LIVE_VIEWERS` (500).
++    /// `RUGEN_LIVE_MB` (default 64), `RUGEN_LIVE_VIEWERS` (no limit).
+     pub fn from_env() -> Self {
+         let num = |k: &str| {
+             std::env::var(k)
+@@ -267,6 +267,36 @@ impl Live {
+             .is_some_and(|l| l.public || l.members.contains(&account))
+     }
+ 
++    /// Somebody else may watch this match (a member that came later).
++    pub fn admit(&self, match_id: u64, account: u64) {
++        if let Some(l) = lock(&self.inner).logs.get_mut(&match_id)
++            && !l.members.contains(&account)
++        {
++            l.members.push(account);
++        }
++    }
++
++    /// Does `account` follow any match right now?
++    pub fn watching(&self, account: u64) -> bool {
++        let g = lock(&self.inner);
++        g.logs.values().any(|l| {
++            let at = l.viewers.get(&account);
++            at.is_some_and(|t| t.elapsed().as_secs() < VIEWER_SECS)
++        })
++    }
++
++    /// The fighters of a match, its frames so far and its viewers.
++    pub fn brief(&self, match_id: u64) -> Option<([String; 2], u32, u32)> {
++        let g = lock(&self.inner);
++        let l = g.logs.get(&match_id)?;
++        let on = |t: &&Instant| t.elapsed().as_secs() < VIEWER_SECS;
++        Some((
++            l.header.fighters.clone().map(|f| f.name),
++            l.len() as u32,
++            l.viewers.values().filter(on).count() as u32,
++        ))
++    }
++
+     /// Public live matches, newest first.
+     pub fn list(&self) -> Vec<LiveMatch> {
+         let g = lock(&self.inner);
+@@ -331,7 +361,7 @@ impl Live {
+     pub fn watches_content(&self, fp: &str, account: u64) -> bool {
+         lock(&self.inner).logs.values().any(|l| {
+             l.viewers.contains_key(&account)
+-                && (l.header.fighters.iter().any(|f| f.fingerprint == fp)
++                && ((l.header.fighters.iter()).any(|f| f.fingerprint.split('+').any(|x| x == fp))
+                     || l.header.stage.fingerprint == fp)
+         })
+     }
+@@ -438,7 +468,7 @@ mod tests {
+     #[test]
+     fn viewers_past_the_cap_are_told_the_match_is_full() {
+         let mut live = Live::default();
+-        assert_eq!(live.max_viewers, 500);
++        assert_eq!(live.max_viewers, usize::MAX);
+         live.max_viewers = 3;
+         live.start(7, header(1), true, None, vec![]);
+         for v in 1..=3 {
+diff --git a/src/matchup.rs b/src/matchup.rs
+index ea26345..d7efbf3 100644
+--- a/src/matchup.rs
++++ b/src/matchup.rs
+@@ -46,6 +46,15 @@ pub struct Running {
+     pub turn: Vec<Option<rugen_proto::RelayTransport>>,
+ }
+ 
++/// A room's teams from its `mode`: `classic+turns3` and `classic+tag2` are
++/// three that take turns and a tag team of two (2 to 4 a side).
++pub fn team_of(mode: &str) -> Option<(&str, usize)> {
++    let team = mode.strip_prefix("classic+")?;
++    let (kind, size) = team.split_at_checked(team.len().checked_sub(1)?)?;
++    let size = size.parse().ok().filter(|n| (2..=4).contains(n))?;
++    matches!(kind, "turns" | "tag").then_some((kind, size))
++}
++
+ pub struct Matchup {
+     pub id: u64,
+     pub ranked: bool,
+@@ -55,6 +64,8 @@ pub struct Matchup {
+     pub room: Option<String>,
+     pub mirror: bool,
+     pub picks: [Option<FighterDecl>; 2],
++    /// The rest of each side's team, in the order they fight (rooms of teams).
++    pub partners: [Vec<FighterDecl>; 2],
+     pub stage: Option<FighterDecl>,
+     pub verdict: Option<Verdict>,
+     /// The verdict signed by this server ([`VerdictStatement`]).
+@@ -107,6 +118,7 @@ impl Matchup {
+             spectators: Vec::new(),
+             room,
+             picks: [None, None],
++            partners: [Vec::new(), Vec::new()],
+             stage: None,
+             verdict: None,
+             signed: None,
+@@ -143,30 +155,56 @@ impl Matchup {
+         }
+     }
+ 
++    /// Fighters a side brings.
++    pub fn team_size(&self) -> usize {
++        team_of(&self.rules.mode).map_or(1, |t| t.1)
++    }
++
++    /// Everybody on side `i`, the first one first (mirror rule applied).
++    pub fn team(&self, i: usize) -> impl Iterator<Item = &FighterDecl> {
++        let from = if self.mirror { 0 } else { i };
++        self.fighter(i).into_iter().chain(&self.partners[from])
++    }
++
++    /// Side `i`'s fighters in one line.
++    pub fn team_name(&self, i: usize) -> String {
++        let names: Vec<&str> = self.team(i).map(|d| d.name.as_str()).collect();
++        names.join(" + ")
++    }
++
++    fn team_fingerprint(&self, i: usize) -> Option<String> {
++        let fps: Vec<&str> = self.team(i).map(|d| d.fingerprint.as_str()).collect();
++        (!fps.is_empty()).then(|| fps.join("+"))
++    }
++
+     /// P1, P2 and stage fingerprints once all are known.
+     pub fn fingerprints(&self) -> Option<[String; 3]> {
+         Some([
+-            self.fighter(0)?.fingerprint.clone(),
+-            self.fighter(1)?.fingerprint.clone(),
++            self.team_fingerprint(0)?,
++            self.team_fingerprint(1)?,
+             self.stage.as_ref()?.fingerprint.clone(),
+         ])
+     }
+ 
+-    /// Every fingerprint declared so far.
+-    pub fn declared(&self) -> Vec<&str> {
++    fn decls(&self) -> impl Iterator<Item = &FighterDecl> {
+         self.picks
+             .iter()
+-            .chain(std::iter::once(&self.stage))
+             .flatten()
+-            .map(|d| d.fingerprint.as_str())
+-            .collect()
++            .chain(self.partners.iter().flatten())
++            .chain(&self.stage)
++    }
++
++    /// Every fingerprint declared so far.
++    pub fn declared(&self) -> Vec<&str> {
++        self.decls().map(|d| d.fingerprint.as_str()).collect()
+     }
+ 
+     /// Who declared `fp` (players), for blame.
+     pub fn declarers(&self, fp: &str) -> Vec<usize> {
+         let mut out = Vec::new();
+         for i in 0..2 {
+-            if self.picks[i].as_ref().is_some_and(|d| d.fingerprint == fp) {
++            let mut own = self.picks[i].iter().chain(&self.partners[i]);
++            if own.any(|d| d.fingerprint == fp) {
+                 out.push(i);
+             }
+         }
+@@ -179,6 +217,10 @@ impl Matchup {
+     /// Additive JSON fields of this matchup's view (documented in the API
+     /// module): `est_ping_ms` and `high_ping`, queue matches only.
+     pub fn extend_view(&self, view: &mut serde_json::Value) {
++        if let Some(obj) = view.as_object_mut().filter(|_| self.team_size() > 1) {
++            let rest = [0, 1].map(|i| self.team(i).skip(1).collect::<Vec<_>>());
++            obj.insert("partners".into(), serde_json::json!(rest));
++        }
+         if let (Some(est), Some(obj)) = (self.est_ping_ms, view.as_object_mut()) {
+             obj.insert("est_ping_ms".into(), est.into());
+             obj.insert("high_ping".into(), self.high_ping.into());
+@@ -235,10 +277,7 @@ impl Matchup {
+     /// its owner never uploads.
+     pub fn missing_offline(&self, lacking: usize, fp: &str) -> String {
+         let name = self
+-            .picks
+-            .iter()
+-            .chain(std::iter::once(&self.stage))
+-            .flatten()
++            .decls()
+             .find(|d| d.fingerprint == fp)
+             .map_or_else(|| "a fighter".to_string(), |d| d.name.clone());
+         let owner = self.declarers(fp).first().map_or(0, |s| s + 1);
+@@ -279,8 +318,7 @@ impl Matchup {
+ 
+     /// The profile used for side `i`: the server's (from the verified
+     /// package) when it has one, else the declared one.
+-    fn profile(&self, i: usize, store: &Store) -> Option<FairnessProfile> {
+-        let d = self.fighter(i)?;
++    fn profile(d: &FighterDecl, store: &Store) -> Option<FairnessProfile> {
+         let verified = store
+             .package(&d.fingerprint)
+             .ok()
+@@ -298,40 +336,62 @@ impl Matchup {
+     /// ([`verdict`]), then the blocklists (this server's and the official
+     /// feed); the result is signed with the server's key.
+     pub fn recompute_verdict(&mut self, store: &Store, t: &Thresholds, truth: &Truth) {
+-        let (Some(mut a), Some(mut b)) = (self.profile(0, store), self.profile(1, store)) else {
++        let size =
++            rugen_proto::size::FighterSize::parse(&self.rules.fighter_size).unwrap_or_default();
++        // each pair of the teams in order; the worst decides
++        let mut worst: Option<Verdict> = None;
++        let teams = [0, 1].map(|i| self.team(i).collect::<Vec<_>>());
++        let full = teams.iter().all(|t| t.len() == self.team_size());
++        for (da, db) in teams[0].iter().zip(&teams[1]).filter(|_| full) {
++            let (Some(mut a), Some(mut b)) = (Self::profile(da, store), Self::profile(db, store))
++            else {
++                worst = None;
++                break;
++            };
++            if truth.cfg.lenient {
++                // nobody is blocked for what the analysis finds
++                for f in a.flags.iter_mut().chain(&mut b.flags) {
++                    f.severity = rugen_proto::Severity::Warn;
++                }
++            }
++            let (ra, rb) = (
++                truth.rating(store, &da.fingerprint),
++                truth.rating(store, &db.fingerprint),
++            );
++            let (na, nb) = (da.name.to_uppercase(), db.name.to_uppercase());
++            let v = verdict([&a, &b], [ra.as_ref(), rb.as_ref()], [&na, &nb], size, t);
++            worst = Some(match worst {
++                None => v,
++                Some(mut w) => {
++                    let rank = |k: &VerdictKind| match k {
++                        VerdictKind::Blocked => 2,
++                        VerdictKind::Unbalanced => 1,
++                        _ => 0,
++                    };
++                    if rank(&v.kind) > rank(&w.kind) {
++                        (w.kind, w.ratio) = (v.kind, v.ratio);
++                    }
++                    for r in v.reasons {
++                        if !w.reasons.contains(&r) {
++                            w.reasons.push(r);
++                        }
++                    }
++                    w
++                }
++            });
++        }
++        let Some(mut v) = worst else {
+             self.verdict = None;
+             self.signed = None;
+             return;
+         };
+-        if truth.cfg.lenient {
+-            for f in a.flags.iter_mut().chain(&mut b.flags) {
+-                f.severity = rugen_proto::Severity::Warn;
+-            }
+-        }
+-        let rating = |i: usize| {
+-            self.fighter(i)
+-                .and_then(|d| truth.rating(store, &d.fingerprint))
+-        };
+-        let (ra, rb) = (rating(0), rating(1));
+-        let name = |i: usize| {
+-            self.fighter(i)
+-                .map(|d| d.name.to_uppercase())
+-                .unwrap_or_default()
+-        };
+-        let (na, nb) = (name(0), name(1));
+-        // the match's FIGHTER SIZE changes reach (rugen 0.6.2 verdicts)
+-        let size =
+-            rugen_proto::size::FighterSize::parse(&self.rules.fighter_size).unwrap_or_default();
+-        let mut v = verdict([&a, &b], [ra.as_ref(), rb.as_ref()], [&na, &nb], size, t);
+         let mut blocked = Vec::new();
+         let mut seen: Vec<&str> = Vec::new();
+-        for (i, n) in [(0, &na), (1, &nb)] {
+-            if let Some(d) = self.fighter(i)
+-                && !seen.contains(&d.fingerprint.as_str())
+-            {
++        for d in teams.iter().flatten() {
++            if !seen.contains(&d.fingerprint.as_str()) {
+                 seen.push(&d.fingerprint);
+                 if let Some(why) = truth.block_reason(store, &d.fingerprint) {
+-                    blocked.push(format!("{n}: {why}"));
++                    blocked.push(format!("{}: {why}", d.name.to_uppercase()));
+                 }
+             }
+         }
+diff --git a/src/store.rs b/src/store.rs
+index 0de299f..381a920 100644
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -368,7 +368,8 @@ pub fn setup_fingerprints(setup: &str) -> Vec<String> {
+     let v: serde_json::Value = serde_json::from_str(setup).unwrap_or_default();
+     ["p1_fp", "p2_fp", "stage_fp"]
+         .iter()
+-        .filter_map(|k| v.get(*k).and_then(|x| x.as_str()))
++        // (of a team, the first)
++        .filter_map(|k| v.get(*k).and_then(|x| x.as_str())?.split('+').next())
+         .filter(|s| rugen_proto::is_fingerprint(s))
+         .map(str::to_string)
+         .collect()
