@@ -14,6 +14,10 @@ android {
         versionCode = 24
         versionName = "0.1.25"
         ndk { abiFilters += "arm64-v8a" }
+        // off the main branch: another app, beside the published one
+        val trial = System.getenv("WUGEN_TESTE") == "1"
+        if (trial) applicationIdSuffix = ".teste"
+        manifestPlaceholders["nome"] = if (trial) "Wugen Server Teste" else "@string/app_name"
     }
 
     compileOptions {
