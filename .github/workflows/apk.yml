@@ -35,11 +35,15 @@ jobs:
             ~/.cargo/git
             .work/rugen-server
           key: rugen-server-${{ hashFiles('scripts/versions.env', 'scripts/build-native.sh', 'patches/*') }}
-      # same debug key on every run, so a new APK installs over the old one
-      - uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore-v1
+      # the key of the published app; without it the APK is only an artifact,
+      # signed and published by hand (scripts/publish-apk.md)
+      - name: Key
+        env:
+          KEYSTORE: ${{ secrets.SERVER_KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "::warning::no SERVER_KEYSTORE_BASE64: not published from here"; exit 0; }
+          mkdir -p ~/.android; echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          echo HAS_KEY=1 >> "$GITHUB_ENV"
       - name: Build rugen-server and cloudflared
         run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-native.sh
       - uses: gradle/actions/setup-gradle@v4
@@ -55,7 +59,7 @@ jobs:
           if-no-files-found: error
       # one rolling release: a direct link to the APK, no ZIP
       - name: Publish the APK
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && env.HAS_KEY == '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
